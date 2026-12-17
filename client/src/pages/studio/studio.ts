@@ -1,0 +1,1513 @@
+﻿import studioHtml from './studio.html?raw';
+import * as THREE from 'three';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { setupRenderer } from '../../scene3d/rendererSetup';
+import { setupCameraRig } from '../../scene3d/cameraRig';
+import { setupLighting } from '../../scene3d/lightingRig';
+import { buildEnvironment } from '../../scene3d/environment';
+import { buildFigure } from '../../scene3d/figureBuilder';
+import { startAnimationLoop, applyPropPoses, applyPose } from '../../scene3d/animationLoop';
+import { disposeScene } from '../../scene3d/sceneDispose';
+import { applyFigureMaterial } from '../../scene3d/materials';
+import { attachJointDragger } from '../../interactions/jointDragger';
+import { attachGlobalPointerRelease, pointerGuard } from '../../interactions/pointerGuard';
+import { mountTimelineBar } from '../../components/timelineBar';
+import { mountInspectorPanel } from '../../components/inspectorPanel';
+import { mountProjectsPanel } from '../../components/projectsPanel';
+import { mountHierarchyPanel } from '../../components/hierarchyPanel';
+import { mountScenePanel } from '../../components/scenePanel';
+import { mountGraphPanel } from '../../components/graphPanel';
+import { mountNlaPanel } from '../../components/nlaPanel';
+import { mountPhysicsPanel } from '../../components/physicsPanel';
+import { mountPluginPanel, reloadPlugins, emitPluginEvent } from '../../components/pluginPanel';
+import { mountCollabPanel } from '../../components/collabPanel';
+import { mountWeightPaintPanel } from '../../components/weightPaintPanel';
+import { mountMaterialPanel } from '../../components/materialPanel';
+import { mountCameraTimelinePanel } from '../../components/cameraTimelinePanel';
+import { requireSessionOrRedirect } from '../../utils/authGuard';
+import { logout } from '../../api/authApi';
+import { downloadJson, readJsonFile } from '../../utils/download';
+import { exportCanvasPng, exportSceneGltf, recordCanvasWebm } from '../../utils/exporters';
+import { buildZip } from '../../utils/zip';
+import {
+  clearDraft,
+  getState,
+  loadDraft,
+  loadSceneData,
+  markSaved,
+  redo,
+  resetStudio,
+  samplePoseAt,
+  sampleCameraAt,
+  saveDraft,
+  setSelectedProp,
+  setSelectedJoint,
+  setState,
+  subscribe,
+  toSceneData,
+  undo,
+  updateProp,
+  setPropTransform,
+  pushHistory,
+  addPaintStroke,
+  addPaintSticker,
+  clearPartPaint,
+  undoLastPaintStroke,
+  getPartPaint,
+  stepPhysics,
+  setSkinSettings,
+  paintSkinWeight,
+  paintSkinWeightFalloff,
+  setJointRotation,
+  upsertCameraKeyframe,
+  removeCameraKeyframe,
+  addShot,
+  removeShot,
+  setActiveShot,
+  setAudio,
+} from '../../state/appStore';
+import { toast } from '../../components/toast';
+import { createProject, getProject, updateProject } from '../../api/projectsApi';
+import type { SceneData, SceneProp } from '../../types/studio.types';
+import { PaintSystem } from '../../scene3d/paintSystem';
+import { makePanelDraggable } from '../../interactions/panelDragger';
+import { buildSkinnedFigure, applySkinWeights, autoAssignWeights, applyWeightHeatmap, clearWeightHeatmap } from '../../scene3d/skinnedFigure';
+
+export async function mountStudio(root: HTMLElement) {
+  const currentUser = await requireSessionOrRedirect();
+  if (!currentUser) return;
+
+  root.innerHTML = studioHtml;
+  const container = root.querySelector<HTMLElement>('#scene')!;
+  const overlay = root.querySelector<HTMLElement>('#overlay')!;
+
+  const ctx = await setupRenderer(container);
+  const rig = setupCameraRig(ctx.camera, ctx.renderer.domElement);
+  const lighting = setupLighting(ctx.scene, getState().settings.lights);
+
+  // Post-processing (WebGL only). Graceful fallback if composer fails.
+  let composer: EffectComposer | null = null;
+  let bloomPass: UnrealBloomPass | null = null;
+  const canCompose = !ctx.isWebGPU;
+  if (canCompose) {
+    try {
+      composer = new EffectComposer(ctx.renderer);
+      composer.addPass(new RenderPass(ctx.scene, ctx.camera));
+      bloomPass = new UnrealBloomPass(new THREE.Vector2(container.clientWidth || 1, container.clientHeight || 1), 0.35, 0.4, 0.85);
+      bloomPass.enabled = !!getState().settings.post.bloomEnabled;
+      composer.addPass(bloomPass);
+    } catch {
+      composer = null;
+      bloomPass = null;
+    }
+  }
+  const syncComposerSize = () => {
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    composer?.setSize(w, h);
+    bloomPass?.setSize(w, h);
+  };
+  window.addEventListener('resize', syncComposerSize);
+  const environment = buildEnvironment();
+  ctx.scene.add(environment.group);
+  const grid = new THREE.GridHelper(12, 24, 0x33406a, 0x1f2742);
+  (grid.material as THREE.Material).transparent = true;
+  (grid.material as any).opacity = 0.35;
+  grid.position.y = 0.001;
+  ctx.scene.add(grid);
+  const figure = buildFigure(getState().settings.figure);
+  ctx.scene.add(figure.root);
+  const ghostPrev = buildFigure(getState().settings.figure);
+  const ghostNext = buildFigure(getState().settings.figure);
+  const tintGhost = (root: THREE.Group, color: number, opacity: number) => {
+    root.traverse((obj: any) => {
+      if (!obj.isMesh) return;
+      obj.material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+    });
+  };
+  tintGhost(ghostPrev.root, 0x43d6c0, 0.18);
+  tintGhost(ghostNext.root, 0xff7a59, 0.18);
+  ghostPrev.root.visible = false;
+  ghostNext.root.visible = false;
+  ctx.scene.add(ghostPrev.root, ghostNext.root);
+  const paintSystem = new PaintSystem(figure.meshesByJoint);
+  paintSystem.setBaseColor(getState().settings.figure.color);
+  paintSystem.syncAll(getState().paint);
+
+  // Selection highlight ring (simple).
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.12, 0.16, 32),
+    new THREE.MeshBasicMaterial({ color: 0x43d6c0, side: THREE.DoubleSide, transparent: true, opacity: 0.9 })
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.visible = false;
+  ctx.scene.add(ring);
+
+  // Props group
+  const propsGroup = new THREE.Group();
+  propsGroup.name = 'props-group';
+  ctx.scene.add(propsGroup);
+  const propObjects = new Map<string, THREE.Mesh>();
+
+  const gltfLoader = new GLTFLoader();
+  const draco = new DRACOLoader();
+  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+  gltfLoader.setDRACOLoader(draco);
+  const modelMixers = new Map<string, THREE.AnimationMixer>();
+
+  function makePropMesh(prop: SceneProp) {
+    if (prop.kind === 'model' && prop.modelData) {
+      const group = new THREE.Group();
+      group.name = prop.id;
+      group.userData.propId = prop.id;
+      group.position.set(...prop.transform.position);
+      group.rotation.set(...prop.transform.rotation);
+      group.scale.set(...prop.transform.scale);
+      // async load; attach when ready
+      gltfLoader.load(prop.modelData, (gltf) => {
+        // clear previous children
+        while (group.children.length) group.remove(group.children[0]);
+        const model = gltf.scene;
+        model.traverse((obj: any) => { if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; } });
+        group.add(model);
+        const old = modelMixers.get(prop.id);
+        if (old) { old.stopAllAction(); modelMixers.delete(prop.id); }
+        if (gltf.animations?.length) {
+          const mixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+          modelMixers.set(prop.id, mixer);
+          (group.userData as any).animationClips = gltf.animations.map((c) => c.name || 'clip');
+        }
+      }, undefined, () => {
+        // fallback marker
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5), new THREE.MeshStandardMaterial({color:'#ff6666'}));
+        group.add(mesh);
+      });
+      return group as unknown as THREE.Mesh;
+    }
+    const geo = prop.kind === 'sphere' ? new THREE.SphereGeometry(0.4, 24, 16)
+      : prop.kind === 'cone' ? new THREE.ConeGeometry(0.35, 0.8, 20)
+      : new THREE.BoxGeometry(0.7, 0.7, 0.7);
+    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5, metalness: 0.2 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = prop.id;
+    mesh.userData.propId = prop.id;
+    mesh.position.set(...prop.transform.position);
+    mesh.rotation.set(...prop.transform.rotation);
+    mesh.scale.set(...prop.transform.scale);
+    mesh.castShadow = true;
+    return mesh;
+  }
+
+  function syncPropObjects() {
+    const props = getState().props;
+    const ids = new Set(props.map(p => p.id));
+    for (const [id, obj] of propObjects) {
+      if (!ids.has(id)) {
+        propsGroup.remove(obj);
+        const mix = modelMixers.get(id); if (mix) { mix.stopAllAction(); modelMixers.delete(id); }
+        if ((obj as any).geometry) (obj as any).geometry.dispose?.(); const m=(obj as any).material; if (m) (Array.isArray(m)?m:[m]).forEach((x:any)=>x.dispose?.());
+        propObjects.delete(id);
+      }
+    }
+    for (const p of props) {
+      let obj = propObjects.get(p.id);
+      if (!obj) { obj = makePropMesh(p); propObjects.set(p.id, obj); propsGroup.add(obj); }
+      // sync material/name (transform is driven by animation pose)
+      if ((obj as any).material?.color) (obj as any).material.color.set(p.color);
+      obj.name = p.id;
+      obj.userData.propId = p.id;
+    }
+  }
+
+  attachGlobalPointerRelease();
+  attachJointDragger(ctx.renderer.domElement, ctx.camera, figure.handles, rig.controls);
+
+  // Transform gizmo for selected prop (translate/rotate/scale)
+  const gizmo = new TransformControls(ctx.camera, ctx.renderer.domElement);
+  gizmo.setSize(0.9);
+  (gizmo as any).visible = false;
+  ctx.scene.add(gizmo.getHelper());
+  gizmo.addEventListener('dragging-changed', (e: any) => { rig.controls.enabled = !e.value; });
+  gizmo.addEventListener('mouseDown', () => { pushHistory(); });
+  gizmo.addEventListener('objectChange', () => {
+    const obj = gizmo.object as THREE.Object3D | null;
+    const propId = obj?.userData?.propId as string | undefined;
+    if (!propId) return;
+    setPropTransform(propId, {
+      position: [obj!.position.x, obj!.position.y, obj!.position.z],
+      rotation: [obj!.rotation.x, obj!.rotation.y, obj!.rotation.z],
+      scale: [obj!.scale.x, obj!.scale.y, obj!.scale.z],
+    });
+  });
+
+  // Prop picking / paint interaction
+  const raycaster = new THREE.Raycaster();
+  const pointer = new THREE.Vector2();
+  let painting = false;
+  let activePaintJoint: string | null = null;
+  let currentStroke: { points: [number,number][]; color: string; size: number } | null = null;
+  let weightPainting = false;
+
+  function getPointerUv(e: PointerEvent) {
+    const rect = ctx.renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, ctx.camera);
+    const meshes = Object.values(figure.meshesByJoint);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (!hits.length || !hits[0].uv) return null;
+    const hit = hits[0];
+    const joint = (hit.object as any).userData?.jointName as string | undefined;
+    if (!joint || !hit.uv) return null;
+    return { joint, uv: hit.uv.clone() };
+  }
+
+  ctx.renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if ((gizmo as any).dragging) return;
+
+    const s = getState();
+    if (s.tool === 'weight-paint' && s.skin.enabled) {
+      if (!pointerGuard.acquire('joint-drag', e.pointerId)) return; // reuse lock to block orbit
+      weightPainting = true;
+      rig.controls.enabled = false;
+      ctx.renderer.domElement.setPointerCapture(e.pointerId);
+      const paintAt = (ev: PointerEvent) => {
+        const ss = getState();
+        if (!ss.skin.selectedBone) return;
+        const rect = ctx.renderer.domElement.getBoundingClientRect();
+        pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+        raycaster.setFromCamera(pointer, ctx.camera);
+        const hits = raycaster.intersectObject(activeSkinMesh, false);
+        if (!hits.length) return;
+        const hit = hits[0];
+        const geo = activeSkinMesh.geometry;
+        const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+        const localHit = activeSkinMesh.worldToLocal(hit.point.clone());
+        const radius = ss.skin.brushSize;
+        const entries: Array<{ index: number; falloff: number }> = [];
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) {
+          v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+          const d = v.distanceTo(localHit);
+          if (d <= radius) {
+            const t = 1 - (d / Math.max(radius, 0.0001));
+            entries.push({ index: i, falloff: t * t }); // smooth falloff
+          }
+        }
+        // mirror X: paint symmetric vertices by position
+        if (ss.skin.mirrorX && entries.length) {
+          const mirrorEntries: Array<{ index: number; falloff: number }> = [];
+          for (const e0 of entries) {
+            v.set(pos.getX(e0.index), pos.getY(e0.index), pos.getZ(e0.index));
+            const targetX = -v.x;
+            // find nearest vertex to mirrored position
+            let best = -1; let bestD = 1e9;
+            for (let j = 0; j < pos.count; j++) {
+              const dx = pos.getX(j) - targetX;
+              const dy = pos.getY(j) - v.y;
+              const dz = pos.getZ(j) - v.z;
+              const dd = dx*dx + dy*dy + dz*dz;
+              if (dd < bestD) { bestD = dd; best = j; }
+            }
+            if (best >= 0 && bestD < 0.01) mirrorEntries.push({ index: best, falloff: e0.falloff });
+          }
+          for (const m of mirrorEntries) if (!entries.find(x => x.index === m.index)) entries.push(m);
+        }
+        if (entries.length) {
+          paintSkinWeightFalloff(ss.skin.selectedBone, entries, ss.skin.brushStrength, ss.skin.mode);
+          skinWeightsApplied = false;
+          const st = getState();
+          applyWeightHeatmap(activeSkinMesh, ss.skin.selectedBone, st.skin.weights);
+          // report nearest vertex weights
+          const nearest = entries.reduce((a,b)=> a.falloff>b.falloff?a:b).index;
+          const weightsAt: string[] = [];
+          for (const [bone, arr] of Object.entries(st.skin.weights || {})) {
+            const w = (arr as number[])[nearest] || 0;
+            if (w > 0.001) weightsAt.push(`${bone}:${w.toFixed(2)}`);
+          }
+          const weightsMap: Record<string, number> = {};
+          for (const [bone, arr] of Object.entries(st.skin.weights || {})) { const w = (arr as number[])[nearest] || 0; if (w > 0.0001) weightsMap[bone] = w; }
+          (window as any).__lastSkinVertex = { index: nearest, weights: weightsMap };
+          window.dispatchEvent(new CustomEvent('studio:skin-vertex', { detail: { text: `Vertex ${nearest} weights: ${weightsAt.join(' ') || '(none)'}` } }));
+        }
+      };
+      paintAt(e);
+      (ctx.renderer.domElement as any).__weightPaintAt = paintAt;
+      e.preventDefault();
+      return;
+    }
+    if (s.tool === 'paint') {
+      const hit = getPointerUv(e);
+      if (!hit) return;
+      // select the painted part for clarity
+      if (getState().selectedJoint !== hit.joint) setSelectedJoint(hit.joint);
+      if (pendingSticker) {
+        addPaintSticker(hit.joint, { text: stickerText.value.trim() || '?', x: hit.uv.x, y: hit.uv.y, size: Number(stickerSize.value) / 512, rotation: 0 });
+        pendingSticker = false;
+        paintStatus.textContent = `Sticker placed on ${hit.joint}.`;
+        return;
+      }
+      if (!pointerGuard.acquire('joint-drag', e.pointerId)) return; // reuse lock to block orbit
+      painting = true;
+      activePaintJoint = hit.joint;
+      currentStroke = { points: [[hit.uv.x, hit.uv.y]], color: paintColor.value, size: Number(paintSize.value) / 512 };
+      rig.controls.enabled = false;
+      ctx.renderer.domElement.setPointerCapture(e.pointerId);
+      paintStatus.textContent = `Painting ${hit.joint}...`;
+      e.preventDefault();
+      return;
+    }
+
+    const rect = ctx.renderer.domElement.getBoundingClientRect();
+    pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, ctx.camera);
+    const propHits = raycaster.intersectObjects(Array.from(propObjects.values()), false);
+    if (propHits.length) {
+      const id = (propHits[0].object as any).userData?.propId;
+      if (id) { setSelectedProp(id); e.stopPropagation(); }
+    }
+  });
+
+  ctx.renderer.domElement.addEventListener('pointermove', (e) => {
+    if (weightPainting && pointerGuard.activePointerId === e.pointerId) {
+      const fn = (ctx.renderer.domElement as any).__weightPaintAt;
+      if (fn) fn(e);
+      return;
+    }
+    if (!painting || !currentStroke || !activePaintJoint) return;
+    if (pointerGuard.activePointerId !== e.pointerId) return;
+    const hit = getPointerUv(e);
+    if (!hit || hit.joint !== activePaintJoint) return;
+    const last = currentStroke.points[currentStroke.points.length - 1];
+    const dx = hit.uv.x - last[0];
+    const dy = hit.uv.y - last[1];
+    if (dx*dx + dy*dy < 0.00001) return;
+    currentStroke.points.push([hit.uv.x, hit.uv.y]);
+    // live preview by repainting with temp stroke
+    const part = getPartPaint(activePaintJoint);
+    paintSystem.repaint(activePaintJoint, { strokes: [...(part.strokes||[]), currentStroke], stickers: part.stickers || [] });
+  });
+
+  const finishPaint = (e: PointerEvent) => {
+    if (weightPainting && pointerGuard.activePointerId === e.pointerId) {
+      weightPainting = false;
+      (ctx.renderer.domElement as any).__weightPaintAt = null;
+      rig.controls.enabled = getState().tool !== 'paint';
+      pointerGuard.release(e.pointerId);
+      toast('Weight paint stroke applied');
+      return;
+    }
+    if (!painting || pointerGuard.activePointerId !== e.pointerId) return;
+    if (currentStroke && activePaintJoint && currentStroke.points.length > 0) {
+      addPaintStroke(activePaintJoint, currentStroke);
+      paintStatus.textContent = `Painted ${activePaintJoint}.`;
+    }
+    painting = false;
+    currentStroke = null;
+    activePaintJoint = null;
+    rig.controls.enabled = true;
+    pointerGuard.release(e.pointerId);
+  };
+  ctx.renderer.domElement.addEventListener('pointerup', finishPaint);
+  ctx.renderer.domElement.addEventListener('pointercancel', finishPaint);
+  pointerGuard.onChange((lock) => {
+    if (lock !== 'joint-drag' && painting) {
+      painting = false;
+      currentStroke = null;
+      activePaintJoint = null;
+      rig.controls.enabled = getState().tool !== 'paint';
+    }
+    if (lock !== 'joint-drag' && weightPainting) {
+      weightPainting = false;
+      (ctx.renderer.domElement as any).__weightPaintAt = null;
+      rig.controls.enabled = getState().tool !== 'paint';
+    }
+  });
+
+  // Top bar
+  const topbar = document.createElement('div');
+  topbar.className = 'panel studio-topbar';
+  topbar.innerHTML = `
+    <div class="topbar-left">
+      <a class="brand-link" href="/">3D STUDIO</a>
+      <span class="muted small" data-top-project>Untitled Figure</span>
+      <span class="pill" data-top-state></span>
+      <button class="ghost icon-btn" data-action="toggle-help" title="Info / help">i</button>
+      <span class="muted small" data-top-user title="${(currentUser?.email || '').replace(/"/g,'&quot;')}">${(currentUser?.fullName || currentUser?.email || 'Account').slice(0, 24)}</span>
+      <button class="ghost small" data-action="toggle-profile" title="Profile / account">Profile</button>
+    </div>
+    <div class="topbar-right">
+      <div class="toolbar-group">
+        <button class="ghost small" data-action="projects" title="Open projects">Proj</button>
+        <button class="ghost small" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
+        <button class="ghost small" data-action="redo" title="Redo (Ctrl+Y)">Redo</button>
+        <button class="primary small" data-action="save" title="Save project">Save</button>
+      </div>
+      <div class="toolbar-group">
+        <button class="ghost small" data-action="tool-translate" title="Move selected prop (G)">Move</button>
+        <button class="ghost small" data-action="tool-rotate" title="Rotate selected prop (R)">Rot</button>
+        <button class="ghost small" data-action="tool-scale" title="Scale selected prop (S)">Scale</button>
+        <button class="ghost small" data-action="tool-paint" title="Paint/sticker on body part">Paint</button>
+        <button class="ghost small" data-action="reset-camera" title="Reset camera">Cam</button>
+        <button class="ghost small" data-action="fit" title="Frame selection/figure">Frame</button>
+      </div>
+      <div class="toolbar-group">
+        <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hier</button>
+        <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Insp</button>
+        <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Time</button>
+        <button class="ghost small" data-action="toggle-nla" title="NLA editor">NLA</button>
+        <button class="ghost small" data-action="toggle-physics" title="Physics">Phys</button>
+        <button class="ghost small" data-action="toggle-plugins" title="Plugins">Plug</button>
+        <button class="ghost small" data-action="toggle-collab" title="Collaboration">Collab</button>
+        <button class="ghost small" data-action="toggle-skin" title="Skin/Weight paint">Skin</button>
+        <button class="ghost small" data-action="toggle-mat" title="PBR material">Mat</button>
+        <button class="ghost small" data-action="toggle-cam" title="Camera/shots timeline">CamTL</button>
+      </div>
+      <div class="toolbar-group">
+        <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">CamK</button>
+        <button class="ghost small" data-action="add-shot" title="Save current camera/time as shot">Shot+</button>
+        <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
+        <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
+        <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
+        <button class="ghost small" data-action="export-webm" title="Export WebM">WebM</button>
+        <label class="btn ghost small file-btn" title="Import GLB as prop">Import<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
+        <label class="btn ghost small file-btn" title="Import audio track">Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
+      </div>
+    </div>`;
+  overlay.appendChild(topbar);
+
+  // Compact info/help panel (reduces need for many labeled buttons)
+  const helpPanel = document.createElement('div');
+  helpPanel.className = 'panel help-panel';
+  helpPanel.style.display = 'none';
+  helpPanel.innerHTML = `
+    <header data-handle><span>Quick Guide</span><span class="panel-sub">i</span></header>
+    <div class="body">
+      <ul class="help-list">
+        <li><b>Move/Rot/Scale</b>: select a prop, then use gizmo (G/R/S).</li>
+        <li><b>Paint</b>: paint/sticker on figure body parts.</li>
+        <li><b>Hier/Insp/Time</b>: toggle core panels.</li>
+        <li><b>NLA</b>: clips/strips/tracks, blend, bake.</li>
+        <li><b>Phys</b>: rigid bodies, gravity, constraints, bake.</li>
+        <li><b>Skin</b>: skinned mesh, weight paint, bind/retarget.</li>
+        <li><b>Mat</b>: PBR maps, UV transform, presets.</li>
+        <li><b>Plug/Collab</b>: plugins and live scene sync.</li>
+        <li><b>Shortcuts</b>: Ctrl+Z/Y undo/redo, Space play (timeline).</li>
+      </ul>
+    </div>`;
+  overlay.appendChild(helpPanel);
+  makePanelDraggable(helpPanel, helpPanel.querySelector<HTMLElement>('[data-handle]')!);
+  topbar.querySelector('[data-action="toggle-help"]')?.addEventListener('click', () => {
+    helpPanel.style.display = helpPanel.style.display === 'none' ? '' : 'none';
+  });
+
+  const profilePanel = document.createElement('div');
+  profilePanel.className = 'panel profile-panel';
+  profilePanel.style.cssText = 'top:60px;left:10px;width:260px;display:none;z-index:30;';
+  profilePanel.innerHTML = `
+    <header data-handle><span>Profile</span><span class="panel-sub">Account</span></header>
+    <div class="body" style="display:flex;flex-direction:column;gap:8px;">
+      <div class="muted small">Signed in as</div>
+      <div style="font-size:13px;font-weight:600;" data-profile-name>${currentUser?.fullName || 'User'}</div>
+      <div class="muted small" data-profile-email>${currentUser?.email || ''}</div>
+      <hr class="sep" />
+      <div class="controls wrap">
+        <button class="ghost small" data-profile-logout>Logout</button>
+      </div>
+    </div>`;
+  overlay.appendChild(profilePanel);
+  makePanelDraggable(profilePanel, profilePanel.querySelector<HTMLElement>('[data-handle]')!);
+  topbar.querySelector('[data-action="toggle-profile"]')?.addEventListener('click', () => {
+    profilePanel.style.display = profilePanel.style.display === 'none' ? '' : 'none';
+  });
+  profilePanel.querySelector('[data-profile-logout]')?.addEventListener('click', async () => {
+    try { await logout(); } catch { /* ignore */ }
+    window.location.href = '/login.html';
+  });
+
+  // Paint panel (simple, toggled by paint mode)
+  const paintPanel = document.createElement('div');
+  paintPanel.className = 'panel paint-panel';
+  paintPanel.style.cssText = 'top:72px;right:370px;width:240px;display:none;max-height:calc(100vh - 260px);overflow:auto;';
+  paintPanel.innerHTML = `
+    <header data-handle><span>Paint / Stickers</span><span class="panel-sub">Selected part</span></header>
+    <div class="body">
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;"><span class="muted small">Paint</span><span class="tip" data-tip="Select a body part, then paint on it. Strokes and stickers stay editable.">i</span></div>
+      <div class="field"><label>Brush color</label><input type="color" data-paint-color value="#ff4d6d" /></div>
+      <div class="field"><label>Brush size</label><input type="range" min="1" max="40" value="8" data-paint-size /></div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-paint-undo>Undo stroke</button>
+        <button class="ghost small danger-text" data-paint-clear>Clear part</button>
+      </div>
+      <hr class="sep" />
+      <div class="field"><label>Sticker text / emoji</label><input type="text" data-sticker-text placeholder="? or hello" maxlength="12" /></div>
+      <div class="field"><label>Sticker size</label><input type="range" min="8" max="80" value="28" data-sticker-size /></div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-sticker-place>Place at click</button>
+      </div>
+      <div class="muted small" data-paint-status></div>
+      <div style="margin-top:8px;"><span class="tip" data-tip="Click mesh to paint. 'Place at click' arms one sticker placement on next click.">i</span></div>
+    </div>`;
+  overlay.appendChild(paintPanel);
+  const paintColor = paintPanel.querySelector<HTMLInputElement>('[data-paint-color]')!;
+  const paintSize = paintPanel.querySelector<HTMLInputElement>('[data-paint-size]')!;
+  const stickerText = paintPanel.querySelector<HTMLInputElement>('[data-sticker-text]')!;
+  const stickerSize = paintPanel.querySelector<HTMLInputElement>('[data-sticker-size]')!;
+  const paintStatus = paintPanel.querySelector<HTMLElement>('[data-paint-status]')!;
+  let pendingSticker = false;
+  let exporting = false;
+  paintPanel.querySelector('[data-paint-undo]')?.addEventListener('click', () => {
+    const j = getState().selectedJoint; if (!j) return toast('Select a body part first');
+    if (!undoLastPaintStroke(j)) toast('No stroke to undo');
+  });
+  paintPanel.querySelector('[data-paint-clear]')?.addEventListener('click', () => {
+    const j = getState().selectedJoint; if (!j) return toast('Select a body part first');
+    clearPartPaint(j); toast('Paint cleared for part');
+  });
+  paintPanel.querySelector('[data-sticker-place]')?.addEventListener('click', () => {
+    if (!stickerText.value.trim()) return toast('Enter sticker text/emoji first', 'error');
+    pendingSticker = true; paintStatus.textContent = 'Sticker armed: click on the selected part to place it.';
+  });
+
+  const updateTimeline = mountTimelineBar(overlay);
+  const updateInspector = mountInspectorPanel(overlay);
+  const projectsPanel = mountProjectsPanel(overlay);
+  const updateHierarchy = mountHierarchyPanel(overlay);
+  const updateScenePanel = mountScenePanel(overlay);
+  const updateGraph = mountGraphPanel(overlay);
+  const nlaPanel = mountNlaPanel(overlay);
+  const physicsPanel = mountPhysicsPanel(overlay);
+  const pluginPanel = mountPluginPanel(overlay);
+  const collabPanel = mountCollabPanel(overlay);
+  const weightPaintPanel = mountWeightPaintPanel(overlay);
+  const materialPanel = mountMaterialPanel(overlay);
+  const cameraTimelinePanel = mountCameraTimelinePanel(overlay);
+
+  // Skinned figure (bound mesh) - optional overlay driven by skin.enabled
+  const skinned = buildSkinnedFigure(getState().settings.figure.color);
+  skinned.root.visible = false;
+  ctx.scene.add(skinned.root);
+  let skinWeightsApplied = false;
+  let activeSkinMesh: THREE.SkinnedMesh = skinned.mesh;
+  let activeSkinSource: 'figure' | 'model' = 'figure';
+  makePanelDraggable(paintPanel, paintPanel.querySelector<HTMLElement>('[data-handle]')!);
+
+  const timelinePanel = overlay.querySelector<HTMLElement>('.timeline');
+  const inspectorPanel = overlay.querySelector<HTMLElement>('.inspector');
+  const hierarchyPanel = overlay.querySelector<HTMLElement>('.hierarchy-panel');
+  const scenePanel = overlay.querySelector<HTMLElement>('.scene-panel');
+
+  const rgbeLoader = new RGBELoader();
+  const pmrem = new THREE.PMREMGenerator(ctx.renderer);
+  pmrem.compileEquirectangularShader();
+  let hdriTex: THREE.Texture | null = null;
+  let hdriSrc = '';
+  let hdriLoading = false;
+  async function syncHdri(s = getState().settings) {
+    const env = s.environment;
+    ctx.scene.environmentIntensity = (env?.hdriIntensity ?? 1);
+    const src = (env?.hdriEnabled && env.hdriDataUrl) ? env.hdriDataUrl : '';
+    if (src === hdriSrc) {
+      if (!env?.hdriEnabled || !src) {
+        ctx.scene.environment = null;
+        if (hdriTex && !env?.hdriEnabled) { /* keep cached */ }
+        if (!env?.hdriAsBackground) (ctx.scene.background as THREE.Color).set(s.background);
+      } else {
+        if (hdriTex) ctx.scene.environment = hdriTex;
+        if (env.hdriAsBackground && hdriTex) ctx.scene.background = hdriTex;
+        else (ctx.scene.background as THREE.Color).set(s.background);
+      }
+      return;
+    }
+    hdriSrc = src;
+    if (!src) { ctx.scene.environment = null; (ctx.scene.background as THREE.Color).set(s.background); return; }
+    if (hdriLoading) return;
+    hdriLoading = true;
+    try {
+      const hdr = await rgbeLoader.loadAsync(src);
+      const nextTex = pmrem.fromEquirectangular(hdr).texture;
+      hdr.dispose();
+      if (hdriTex) { hdriTex.dispose(); }
+      hdriTex = nextTex;
+      const cur = getState().settings.environment;
+      if (cur.hdriEnabled && cur.hdriDataUrl) {
+        ctx.scene.environment = hdriTex;
+        if (cur.hdriAsBackground) ctx.scene.background = hdriTex;
+      }
+    } catch (err) {
+      console.warn('HDRI load failed', err);
+      toast('HDRI load failed (use .hdr/.exr data URL or supported HDR).', 'error');
+      ctx.scene.environment = null;
+    } finally {
+      hdriLoading = false;
+    }
+  }
+
+  function applySettingsToScene() {
+    const s = getState().settings;
+    const env = s.environment;
+    if (!(env?.hdriEnabled && env.hdriAsBackground && ctx.scene.environment)) {
+      (ctx.scene.background as THREE.Color).set(s.background);
+    }
+    applyFigureMaterial(figure.root, s.figure);
+    // apply figure PBR maps to block figure meshes
+    figure.root.traverse((obj: any) => {
+      if (!obj.isMesh || !obj.material) return;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      const f: any = s.figure;
+      const base = f.baseMap ? getTex(f.baseMap) : null;
+      const normal = f.normalMap ? getTex(f.normalMap) : null;
+      const rough = f.roughnessMap ? getTex(f.roughnessMap) : null;
+      const metal = f.metalnessMap ? getTex(f.metalnessMap) : null;
+      const emissive = f.emissiveMap ? getTex(f.emissiveMap) : null;
+      const ao = f.aoMap ? getTex(f.aoMap) : null;
+      mat.map = base; if (base) base.colorSpace = THREE.SRGBColorSpace;
+      mat.normalMap = normal;
+      mat.roughnessMap = rough;
+      mat.metalnessMap = metal;
+      mat.emissiveMap = emissive; if (emissive) emissive.colorSpace = THREE.SRGBColorSpace;
+      mat.aoMap = ao;
+      mat.emissive.set(f.emissive || '#000000');
+      mat.emissiveIntensity = f.emissiveIntensity ?? 0;
+      mat.opacity = f.opacity ?? 1;
+      mat.transparent = (f.opacity ?? 1) < 1;
+      mat.wireframe = !!f.wireframe;
+      const maps = [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.emissiveMap, mat.aoMap].filter(Boolean) as THREE.Texture[];
+      const sx = f.uvScale?.[0] ?? 1, sy = f.uvScale?.[1] ?? 1;
+      const ox = f.uvOffset?.[0] ?? 0, oy = f.uvOffset?.[1] ?? 0;
+      const rot = f.uvRotation ?? 0;
+      maps.forEach((t) => { t.repeat.set(sx, sy); t.offset.set(ox, oy); t.rotation = rot; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
+      mat.needsUpdate = true;
+    });
+    paintSystem.setBaseColor(s.figure.color);
+    lighting.apply(s.lights);
+    ctx.renderer.toneMappingExposure = s.exposure ?? 1;
+    ctx.scene.environmentIntensity = s.environment?.hdriIntensity ?? 1;
+    void syncHdri(s);
+    // fog
+    if (s.fog?.enabled) {
+      ctx.scene.fog = new THREE.Fog(s.fog.color || s.background, s.fog.near ?? 8, s.fog.far ?? 35);
+    } else {
+      ctx.scene.fog = null;
+    }
+    // quality preset
+    const q = s.quality || 'high';
+    const dpr = q === 'low' ? 1 : q === 'medium' ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
+    ctx.renderer.setPixelRatio(dpr);
+    const shadowsOn = s.shadowsEnabled !== false && q !== 'low';
+    if (!exporting) grid.visible = s.gridVisible !== false;
+    ctx.renderer.shadowMap.enabled = shadowsOn;
+    lighting.key.castShadow = shadowsOn;
+    if ((lighting as any).ground) (lighting as any).ground.receiveShadow = shadowsOn;
+    // post
+    if (bloomPass) {
+      bloomPass.enabled = !!s.post?.bloomEnabled && q !== 'low' && !exporting;
+      bloomPass.strength = s.post?.bloomStrength ?? 0.35;
+      bloomPass.radius = s.post?.bloomRadius ?? 0.4;
+      bloomPass.threshold = s.post?.bloomThreshold ?? 0.85;
+    }
+  }
+
+  function syncPanels() {
+    const s = getState();
+    if (timelinePanel) timelinePanel.style.display = s.timelineVisible ? '' : 'none';
+    const graphPanel = overlay.querySelector<HTMLElement>('.graph-panel');
+    if (graphPanel) graphPanel.style.display = s.timelineVisible ? '' : 'none';
+    if (inspectorPanel) inspectorPanel.style.display = s.inspectorVisible ? '' : 'none';
+    if (hierarchyPanel) hierarchyPanel.style.display = s.hierarchyVisible ? '' : 'none';
+    if (scenePanel) scenePanel.style.display = s.scenePanelVisible ? '' : 'none';
+    paintPanel.style.display = s.tool === 'paint' ? '' : 'none';
+    rig.controls.enabled = s.tool !== 'paint' || pointerGuard.current !== 'none' ? (s.tool !== 'paint') : false;
+    if (s.tool === 'paint' && !painting) rig.controls.enabled = false;
+    const name = topbar.querySelector<HTMLElement>('[data-top-project]')!;
+    const pill = topbar.querySelector<HTMLElement>('[data-top-state]')!;
+    name.textContent = s.projectTitle;
+    pill.textContent = s.dirty ? 'Unsaved changes' : (s.currentProjectId ? 'Saved' : 'Local draft');
+    pill.className = 'pill ' + (s.dirty ? 'warn' : 'ok');
+    if (!paintStatus.textContent) paintStatus.textContent = s.selectedJoint ? `Selected part: ${s.selectedJoint}` : 'Select a body part to paint.';
+  }
+
+  function syncSelectionRing() {
+    const sel = getState().selectedJoint;
+    const pivot = sel ? figure.pivots[sel] : null;
+    if (!pivot) { ring.visible = false; return; }
+    const pos = new THREE.Vector3();
+    pivot.getWorldPosition(pos);
+    ring.position.copy(pos);
+    ring.position.y += 0.02;
+    ring.visible = true;
+  }
+
+  function syncGizmo() {
+    const s = getState();
+    const propId = s.selectedPropId;
+    const obj = propId ? propObjects.get(propId) : null;
+    if (obj) {
+      (gizmo as any).visible = true;
+      gizmo.attach(obj);
+      const mode = s.tool === 'scale' ? 'scale' : s.tool === 'rotate' ? 'rotate' : 'translate';
+      gizmo.setMode(mode);
+    } else {
+      (gizmo as any).visible = false;
+      gizmo.detach();
+    }
+  }
+
+  function applyPoseToFigure(target: typeof figure, time: number) {
+    // Minimal local pose application (mirrors animationLoop.applyPose behavior)
+    const st = getState();
+    if (!st.keyframes.length) {
+      Object.values(target.pivots).forEach((p) => p.rotation.set(0, 0, 0));
+      return;
+    }
+    // sample by temporarily using store's sample via importing? not imported; compute via keyframe scan using exported samplePoseAt
+    // We'll import samplePoseAt below by referencing (added to imports).
+    const pose = samplePoseAt(time);
+    const names = new Set([...Object.keys(pose), ...Object.keys(target.pivots)]);
+    names.forEach((name) => {
+      const pivot = target.pivots[name];
+      if (!pivot) return;
+      const rot = (pose as any)[name] || { x: 0, y: 0, z: 0 };
+      pivot.rotation.set(rot.x, rot.y, rot.z);
+    });
+  }
+
+  function syncOnionSkins() {
+    if (exporting) return;
+    const s = getState();
+    const enabled = s.settings.onionSkinEnabled && s.keyframes.length > 0;
+    ghostPrev.root.visible = enabled;
+    ghostNext.root.visible = enabled;
+    if (!enabled) return;
+    const times = s.keyframes.map((k) => k.time).sort((a,b)=>a-b);
+    const prev = [...times].reverse().find((t) => t < s.currentTime - 0.001);
+    const next = times.find((t) => t > s.currentTime + 0.001);
+    if (prev === undefined) ghostPrev.root.visible = false; else applyPoseToFigure(ghostPrev, prev);
+    if (next === undefined) ghostNext.root.visible = false; else applyPoseToFigure(ghostNext, next);
+  }
+
+  const texLoader = new THREE.TextureLoader();
+  const texCache = new Map<string, THREE.Texture>();
+  function getTex(url?: string) {
+    if (!url) return null;
+    if (texCache.has(url)) return texCache.get(url)!;
+    const t = texLoader.load(url);
+    t.colorSpace = THREE.SRGBColorSpace;
+    texCache.set(url, t);
+    return t;
+  }
+
+  function syncPropMaterials() {
+    const props = getState().props;
+    for (const p of props) {
+      const obj = propObjects.get(p.id) as any;
+      if (!obj || !obj.material) continue;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      const pm = p.material;
+      if (pm) {
+        mat.color.set(pm.color || p.color);
+        mat.metalness = pm.metalness ?? 0.2;
+        mat.roughness = pm.roughness ?? 0.5;
+        mat.emissive.set(pm.emissive || '#000000');
+        mat.emissiveIntensity = pm.emissiveIntensity ?? 0;
+        mat.opacity = pm.opacity ?? 1;
+        mat.transparent = (pm.opacity ?? 1) < 1 || !!pm.transparent;
+        mat.wireframe = !!pm.wireframe;
+        const base = pm.baseMap ? getTex(pm.baseMap) : null;
+        const normal = pm.normalMap ? getTex(pm.normalMap) : null;
+        const rough = pm.roughnessMap ? getTex(pm.roughnessMap) : null;
+        const metal = pm.metalnessMap ? getTex(pm.metalnessMap) : null;
+        const emissive = pm.emissiveMap ? getTex(pm.emissiveMap) : null;
+        const ao = pm.aoMap ? getTex(pm.aoMap) : null;
+        mat.map = base; if (base) base.colorSpace = THREE.SRGBColorSpace;
+        mat.normalMap = normal;
+        mat.roughnessMap = rough;
+        mat.metalnessMap = metal;
+        mat.emissiveMap = emissive; if (emissive) emissive.colorSpace = THREE.SRGBColorSpace;
+        mat.aoMap = ao;
+        const maps = [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.emissiveMap, mat.aoMap].filter(Boolean) as THREE.Texture[];
+        const sx = pm.uvScale?.[0] ?? 1, sy = pm.uvScale?.[1] ?? 1;
+        const ox = pm.uvOffset?.[0] ?? 0, oy = pm.uvOffset?.[1] ?? 0;
+        const rot = pm.uvRotation ?? 0;
+        maps.forEach((t) => { t.repeat.set(sx, sy); t.offset.set(ox, oy); t.rotation = rot; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
+        mat.needsUpdate = true;
+      } else {
+        mat.color.set(p.color);
+      }
+    }
+  }
+
+  function syncSkinnedFigure() {
+    const s = getState();
+    const useFigureSkin = !!s.skin.enabled && activeSkinSource === 'figure';
+    const useModelSkin = !!s.skin.enabled && activeSkinSource === 'model';
+    skinned.root.visible = useFigureSkin;
+    figure.root.visible = !s.skin.enabled; // hide block figure when any skinned mesh workflow is active
+    // keep skeleton helper hidden unless weight paint mode on figure
+    const helper = (skinned.root as any).userData.skeletonHelper as THREE.SkeletonHelper | undefined;
+    if (helper) helper.visible = useFigureSkin && (s.tool === 'weight-paint' || s.weightPaintVisible);
+    if (!s.skin.enabled) { clearWeightHeatmap(activeSkinMesh); return; }
+
+    // apply current pose to figure bones (figure skin source)
+    if (useFigureSkin) {
+      const pose = samplePoseAt(s.currentTime);
+      for (const name of Object.keys(skinned.bones)) {
+        const bone = skinned.bones[name];
+        const rot = (pose as any)[name] || { x: 0, y: 0, z: 0 };
+        bone.rotation.set(rot.x, rot.y, rot.z);
+      }
+    }
+
+    // apply weights if present
+    const hasWeights = s.skin.weights && Object.keys(s.skin.weights).length > 0;
+    if (hasWeights && useFigureSkin) {
+      applySkinWeights(skinned.mesh, s.skin);
+      skinWeightsApplied = true;
+    } else if (hasWeights && useModelSkin && activeSkinMesh) {
+      applySkinWeights(activeSkinMesh, s.skin);
+      skinWeightsApplied = true;
+    }
+
+    // weight heatmap visualization
+    if (s.tool === 'weight-paint' && s.skin.selectedBone) {
+      applyWeightHeatmap(activeSkinMesh, s.skin.selectedBone, s.skin.weights || {});
+    } else {
+      clearWeightHeatmap(activeSkinMesh);
+    }
+
+    const sm = skinned.mesh.material as THREE.MeshStandardMaterial;
+    sm.color.set(s.settings.figure.color);
+    sm.metalness = s.settings.figure.metalness;
+    sm.roughness = s.settings.figure.roughness;
+    const f: any = s.settings.figure;
+    const base = f.baseMap ? getTex(f.baseMap) : null;
+    const normal = f.normalMap ? getTex(f.normalMap) : null;
+    const rough = f.roughnessMap ? getTex(f.roughnessMap) : null;
+    const metal = f.metalnessMap ? getTex(f.metalnessMap) : null;
+    const emissive = f.emissiveMap ? getTex(f.emissiveMap) : null;
+    const ao = f.aoMap ? getTex(f.aoMap) : null;
+    sm.map = base; if (base) base.colorSpace = THREE.SRGBColorSpace;
+    sm.normalMap = normal;
+    sm.roughnessMap = rough;
+    sm.metalnessMap = metal;
+    sm.emissiveMap = emissive; if (emissive) emissive.colorSpace = THREE.SRGBColorSpace;
+    sm.aoMap = ao;
+    sm.emissive.set(f.emissive || '#000000');
+    sm.emissiveIntensity = f.emissiveIntensity ?? 0;
+    sm.opacity = f.opacity ?? 1;
+    sm.transparent = (f.opacity ?? 1) < 1;
+    sm.wireframe = !!f.wireframe;
+    const maps = [sm.map, sm.normalMap, sm.roughnessMap, sm.metalnessMap, sm.emissiveMap, sm.aoMap].filter(Boolean) as THREE.Texture[];
+    const sx = f.uvScale?.[0] ?? 1, sy = f.uvScale?.[1] ?? 1;
+    const ox = f.uvOffset?.[0] ?? 0, oy = f.uvOffset?.[1] ?? 0;
+    const rot = f.uvRotation ?? 0;
+    maps.forEach((t) => { t.repeat.set(sx, sy); t.offset.set(ox, oy); t.rotation = rot; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
+    sm.needsUpdate = true;
+  }
+
+  let lastSelSent = '';
+  const unsubscribe = subscribe(() => {
+    rig.controls.update();
+    applySettingsToScene();
+    syncPropObjects();
+    syncPropMaterials();
+    paintSystem.syncAll(getState().paint);
+    updateTimeline();
+    updateInspector();
+    updateHierarchy();
+    updateScenePanel();
+    updateGraph();
+    nlaPanel.render();
+    physicsPanel.render();
+    pluginPanel.render();
+    collabPanel.render();
+    weightPaintPanel.render();
+    materialPanel.render();
+    cameraTimelinePanel.render();
+    syncPanels();
+    syncSelectionRing();
+    syncGizmo();
+    syncOnionSkins();
+    syncSkinnedFigure();
+    // collab presence/selection broadcast (throttled by change)
+    const s = getState();
+    const selKey = `${s.selectedJoint || ''}|${s.selectedPropId || ''}|${s.currentTime.toFixed(2)}`;
+    if (selKey !== lastSelSent) {
+      lastSelSent = selKey;
+      emitPluginEvent('selection', { selectedJoint: s.selectedJoint, selectedPropId: s.selectedPropId, time: s.currentTime });
+      if (s.collab.connected) (window as any).__collabPost?.('selection', { selectedJoint: s.selectedJoint, selectedPropId: s.selectedPropId, time: s.currentTime });
+    }
+  });
+
+  let physAcc = 0;
+  const fixedDt = 1 / 60;
+  const audioEl = new Audio();
+  audioEl.preload = 'auto';
+  audioEl.loop = false;
+  let lastAudioSrc = '';
+
+  function syncAudio(s = getState()) {
+    const a = s.audio;
+    if (!a || !a.dataUrl) {
+      if (!audioEl.paused) audioEl.pause();
+      return;
+    }
+    if (lastAudioSrc !== a.dataUrl) {
+      lastAudioSrc = a.dataUrl;
+      audioEl.src = a.dataUrl;
+    }
+    audioEl.volume = Math.max(0, Math.min(1, a.volume ?? 1));
+    audioEl.muted = !!a.muted;
+    const target = Math.max(0, s.currentTime - (a.offset || 0));
+    if (s.playing) {
+      if (Math.abs(audioEl.currentTime - target) > 0.25) {
+        try { audioEl.currentTime = target; } catch {}
+      }
+      void audioEl.play().catch(() => {});
+    } else {
+      if (!audioEl.paused) audioEl.pause();
+      if (Math.abs(audioEl.currentTime - target) > 0.1) {
+        try { audioEl.currentTime = target; } catch {}
+      }
+    }
+  }
+
+  function applyCameraFromState(force = false) {
+    const s = getState();
+    const cam = (window as any).__studioSampleCameraAt ? (window as any).__studioSampleCameraAt(s.currentTime) : sampleCameraAt(s.currentTime);
+    if (!cam) return;
+    // Only drive camera automatically during playback or when forced (shot jump), to avoid fighting orbit controls.
+    if (!force && !s.playing) return;
+    ctx.camera.position.set(cam.position[0], cam.position[1], cam.position[2]);
+    rig.controls.target.set(cam.target[0], cam.target[1], cam.target[2]);
+    ctx.camera.fov = cam.fov || 45;
+    ctx.camera.updateProjectionMatrix();
+    rig.controls.update();
+  }
+  // expose for minimal coupling
+  (window as any).__studioSampleCameraAt = sampleCameraAt;
+
+  const renderFrame = () => {
+    if (composer && bloomPass && getState().settings.post?.bloomEnabled && (getState().settings.quality !== 'low') && !exporting) {
+      composer.render();
+    } else {
+      ctx.renderer.render(ctx.scene, ctx.camera);
+    }
+  };
+
+  const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
+    environment.update(dt);
+    if (!getState().playing) rig.controls.update();
+    // Physics simulation step (fixed timestep accumulator)
+    const s = getState();
+    if (s.physics.enabled && s.playing) {
+      physAcc += Math.min(dt, 0.05);
+      let steps = 0;
+      while (physAcc >= fixedDt && steps < 8) { stepPhysics(fixedDt); physAcc -= fixedDt; steps++; }
+    } else {
+      physAcc = 0;
+    }
+    applyPropPoses(propObjects, getState().currentTime);
+    modelMixers.forEach((mixer) => mixer.update(dt));
+    applyCameraFromState(false);
+    syncAudio(s);
+    syncSelectionRing();
+    syncSkinnedFigure();
+  }, renderFrame);
+
+  function getCameraSnapshot() {
+    return {
+      position: [ctx.camera.position.x, ctx.camera.position.y, ctx.camera.position.z] as [number, number, number],
+      target: [rig.controls.target.x, rig.controls.target.y, rig.controls.target.z] as [number, number, number],
+    };
+  }
+  function applyCameraSnapshot(camera?: { position: [number, number, number]; target: [number, number, number] } | null) {
+    if (!camera) return;
+    ctx.camera.position.set(...camera.position);
+    rig.controls.target.set(...camera.target);
+    rig.controls.update();
+  }
+
+  async function saveProject(forceNew = false) {
+    const s = getState();
+    const title = (s.projectTitle || '').trim() || `Figure ${new Date().toLocaleString()}`;
+    setState({ projectTitle: title });
+    const sceneData = toSceneData(getCameraSnapshot());
+
+    try {
+      if (!forceNew && s.currentProjectId) {
+        if (s.lastSavedServerUpdatedAt) {
+          try {
+            const remote = await getProject(s.currentProjectId);
+            const remoteUpdated = (remote.project as any).updated_at as string | undefined;
+            if (remoteUpdated && remoteUpdated !== s.lastSavedServerUpdatedAt) {
+              const choice = confirm('Server version changed since your last save.\n\nOK = overwrite server with your version\nCancel = load server version');
+              if (!choice) {
+                const cam = loadSceneData(remote.project.scene_data, remote.project.id, remote.project.title, remoteUpdated);
+                applyCameraSnapshot(cam);
+                toast('Loaded server version');
+                return;
+              }
+            }
+          } catch { /* ignore conflict check failure and attempt save */ }
+        }
+        const { project } = await updateProject(s.currentProjectId, title, sceneData);
+        markSaved(project.id, project.title, (project as any).updated_at ?? null);
+        toast('Project saved');
+      } else {
+        const { project } = await createProject(title, sceneData);
+        markSaved(project.id, project.title, (project as any).updated_at ?? null);
+        toast(forceNew ? 'Project saved as new copy' : 'Project created');
+      }
+      saveDraft(getCameraSnapshot());
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  }
+
+  function resetCamera() { ctx.camera.position.set(4, 3, 7); rig.controls.target.set(0, 1.4, 0); rig.controls.update(); }
+  function frameFigure() {
+    const s = getState();
+    if (s.selectedPropId) {
+      const obj = propObjects.get(s.selectedPropId);
+      if (obj) {
+        const pos = new THREE.Vector3();
+        obj.getWorldPosition(pos);
+        rig.controls.target.copy(pos);
+        ctx.camera.position.set(pos.x + 2.5, pos.y + 1.8, pos.z + 3);
+        rig.controls.update();
+        return;
+      }
+    }
+    if (s.selectedJoint && figure.pivots[s.selectedJoint]) {
+      const pos = new THREE.Vector3();
+      figure.pivots[s.selectedJoint].getWorldPosition(pos);
+      rig.controls.target.copy(pos);
+      ctx.camera.position.set(pos.x + 2.2, pos.y + 1.5, pos.z + 2.8);
+      rig.controls.update();
+      return;
+    }
+    rig.controls.target.set(0, 1.1, 0); ctx.camera.position.set(3.6, 2.2, 5.2); rig.controls.update();
+  }
+
+  topbar.querySelector('[data-action="save"]')?.addEventListener('click', () => saveProject(false));
+  topbar.querySelector('[data-action="projects"]')?.addEventListener('click', () => projectsPanel.toggle());
+  topbar.querySelector('[data-action="undo"]')?.addEventListener('click', () => { if (!undo()) toast('Nothing to undo'); });
+  topbar.querySelector('[data-action="redo"]')?.addEventListener('click', () => { if (!redo()) toast('Nothing to redo'); });
+  topbar.querySelector('[data-action="tool-translate"]')?.addEventListener('click', () => { setState({ tool: 'translate' }); toast('Move tool (select a prop)'); });
+  topbar.querySelector('[data-action="tool-rotate"]')?.addEventListener('click', () => { setState({ tool: 'rotate' }); toast('Rotate tool'); });
+  topbar.querySelector('[data-action="tool-scale"]')?.addEventListener('click', () => { setState({ tool: 'scale' }); toast('Scale tool (select a prop)'); });
+  topbar.querySelector('[data-action="tool-paint"]')?.addEventListener('click', () => { setState({ tool: getState().tool === 'paint' ? 'orbit' : 'paint' }); toast(getState().tool === 'paint' ? 'Paint mode: click a body part to paint/place sticker' : 'Paint mode off'); });
+  topbar.querySelector('[data-action="reset-camera"]')?.addEventListener('click', resetCamera);
+  topbar.querySelector('[data-action="fit"]')?.addEventListener('click', frameFigure);
+  topbar.querySelector('[data-action="toggle-hierarchy"]')?.addEventListener('click', () => setState({ hierarchyVisible: !getState().hierarchyVisible }));
+  topbar.querySelector('[data-action="toggle-inspector"]')?.addEventListener('click', () => setState({ inspectorVisible: !getState().inspectorVisible }));
+  topbar.querySelector('[data-action="toggle-timeline"]')?.addEventListener('click', () => setState({ timelineVisible: !getState().timelineVisible }));
+  topbar.querySelector('[data-action="toggle-nla"]')?.addEventListener('click', () => setState({ nlaPanelVisible: !getState().nlaPanelVisible }));
+  topbar.querySelector('[data-action="toggle-physics"]')?.addEventListener('click', () => setState({ physicsPanelVisible: !getState().physicsPanelVisible }));
+  topbar.querySelector('[data-action="toggle-plugins"]')?.addEventListener('click', () => setState({ pluginPanelVisible: !getState().pluginPanelVisible }));
+  topbar.querySelector('[data-action="toggle-collab"]')?.addEventListener('click', () => setState({ collabPanelVisible: !getState().collabPanelVisible }));
+  topbar.querySelector('[data-action="toggle-skin"]')?.addEventListener('click', () => setState({ weightPaintVisible: !getState().weightPaintVisible }));
+  topbar.querySelector('[data-action="toggle-mat"]')?.addEventListener('click', () => {
+    const el = overlay.querySelector<HTMLElement>('.material-panel');
+    if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+  });
+  topbar.querySelector('[data-action="toggle-cam"]')?.addEventListener('click', () => {
+    cameraTimelinePanel.panel.style.display = cameraTimelinePanel.panel.style.display === 'none' ? '' : 'none';
+  });
+  topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
+    upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
+    toast('Camera keyframe added');
+  });
+  topbar.querySelector('[data-action="add-shot"]')?.addEventListener('click', () => {
+    addShot(`Shot ${getState().shots.length + 1}`);
+    toast('Shot saved (camera/time marker)');
+  });
+  topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', () => {
+    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
+    exporting = true;
+    ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
+    renderFrame();
+    exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
+    exporting = false;
+    ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r;
+    toast('PNG exported');
+  });
+  topbar.querySelector('[data-action="export-seq"]')?.addEventListener('click', async () => {
+    const s = getState();
+    const fps = Math.max(1, s.settings.fps || 30);
+    const start = Math.max(0, Math.min(s.rangeStart ?? 0, s.duration));
+    const end = Math.max(start, Math.min(s.rangeEnd ?? s.duration, s.duration));
+    const totalFrames = Math.max(1, Math.round((end - start) * fps));
+    const maxFrames = 600; // safety cap
+    const frames = Math.min(totalFrames, maxFrames);
+    if (totalFrames > maxFrames && !confirm(`This will export ${totalFrames} frames. Cap to ${maxFrames} frames? Cancel to abort.`)) return;
+    exporting = true;
+    const prev = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, playing: s.playing, time: s.currentTime };
+    ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false; setState({ playing: false });
+    toast(`Rendering ${frames} PNG frames...`);
+    const entries: { name: string; data: Uint8Array }[] = [];
+    for (let i = 0; i < frames; i++) {
+      const t = start + (i / fps);
+      setState({ currentTime: Math.min(end, t) });
+      applyPose(figure, getState().currentTime);
+      applyPropPoses(propObjects, getState().currentTime);
+      applyCameraFromState(true);
+      syncSkinnedFigure();
+      syncSelectionRing();
+      renderFrame();
+      const name = `${safeName(getState().projectTitle)}_${String(i).padStart(4,'0')}.png`;
+      // eslint-disable-next-line no-await-in-loop
+      const blob = await new Promise<Blob | null>((resolve) => ctx.renderer.domElement.toBlob(resolve, 'image/png'));
+      if (blob) {
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        entries.push({ name, data: buf });
+      }
+      if (i % 10 === 0) toast(`Rendering frames ${i + 1}/${frames}...`);
+    }
+    const zip = buildZip(entries);
+    const url = URL.createObjectURL(zip);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${safeName(getState().projectTitle)}_sequence.zip`; a.click();
+    URL.revokeObjectURL(url);
+    exporting = false;
+    ghostPrev.root.visible = prev.p; ghostNext.root.visible = prev.n; ring.visible = prev.r;
+    setState({ currentTime: prev.time, playing: false });
+    toast(`PNG sequence ZIP exported (${entries.length} frames)`);
+  });
+  topbar.querySelector('[data-action="export-glb"]')?.addEventListener('click', async () => {
+    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible };
+    exporting = true;
+    ghostPrev.root.visible = false; ghostNext.root.visible = false;
+    try { await exportSceneGltf(ctx.scene, safeName(getState().projectTitle)); toast('GLB exported'); }
+    catch (e) { toast((e as Error).message, 'error'); }
+    finally { exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; }
+  });
+  topbar.querySelector('[data-action="export-webm"]')?.addEventListener('click', async () => {
+    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
+    exporting = true;
+    ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
+    try { toast('Recording WebM...'); const s = getState(); await recordCanvasWebm(ctx.renderer.domElement, Math.max(1000, s.duration * 1000), s.settings.fps || 30); toast('WebM exported'); }
+    catch (e) { toast((e as Error).message, 'error'); }
+    finally { exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
+  });
+  topbar.querySelector<HTMLInputElement>('[data-import-glb]')?.addEventListener('change', async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error('Failed to read file'));
+        r.readAsDataURL(file);
+      });
+      // add as model prop
+      const id = crypto.randomUUID();
+      const prop = { id, name: file.name.replace(/\.(glb|gltf)$/i,'') || 'model', kind: 'model' as const, color: '#ffffff', transform: { position:[0,0.5,0] as [number,number,number], rotation:[0,0,0] as [number,number,number], scale:[1,1,1] as [number,number,number] }, modelData: dataUrl };
+      // push via state directly through import action
+      const s0 = getState();
+      pushHistory();
+      setState({ props: [...s0.props, prop], selectedPropId: id, selectedJoint: null, selectedJoints: [], dirty: true });
+      toast('GLB imported as scene prop (movable with gizmo)');
+    } catch (err) { toast((err as Error).message, 'error'); }
+    (e.target as HTMLInputElement).value = '';
+  });
+
+  topbar.querySelector<HTMLInputElement>('[data-import-audio]')?.addEventListener('change', async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error('Failed to read audio'));
+        r.readAsDataURL(file);
+      });
+      setAudio({ name: file.name, dataUrl, volume: 1, offset: 0, muted: false });
+      toast(`Audio loaded: ${file.name}`);
+    } catch (err) { toast((err as Error).message, 'error'); }
+    (e.target as HTMLInputElement).value = '';
+  });
+
+  const onSave = () => saveProject(false);
+  const onSaveAs = () => saveProject(true);
+  const onNew = () => { clearDraft(); resetStudio(); resetCamera(); toast('New project'); };
+  const onExport = () => { const s = getState(); downloadJson(`${safeName(s.projectTitle)}.3d-studio.json`, { title: s.projectTitle, sceneData: toSceneData(getCameraSnapshot()) }); toast('Exported JSON'); };
+  const onImport = async (e: Event) => {
+    const file = (e as CustomEvent<{ file: File }>).detail?.file;
+    if (!file) return;
+    try {
+      const parsed = await readJsonFile<{ sceneData?: SceneData; title?: string } | SceneData>(file);
+      const sceneData = (parsed as any).sceneData || parsed;
+      const title = (parsed as any).title || (sceneData as any)?.meta?.title || file.name.replace(/\.json$/i, '');
+      if (!sceneData || !Array.isArray((sceneData as SceneData).keyframes)) throw new Error('Invalid scene JSON');
+      if (getState().dirty && !confirm('Discard unsaved changes and import this file?')) return;
+      const cam = loadSceneData(sceneData as SceneData, null, title);
+      applyCameraSnapshot(cam);
+      setState({ dirty: true, currentProjectId: null, projectTitle: title });
+      toast('Imported scene (not saved yet)');
+    } catch (err) { toast((err as Error).message || 'Import failed', 'error'); }
+  };
+  const onDetached = () => { setState({ currentProjectId: null, dirty: true, lastSavedAt: null, lastSavedServerUpdatedAt: null }); };
+
+  const onAddCamKey = () => { upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov }); toast('Camera keyframe added'); };
+  const onClearCamKeys = () => { pushHistory(); setState({ cameraKeyframes: [], dirty: true }); toast('Camera keyframes cleared'); };
+  const onGotoShot = (e: Event) => { const t = (e as CustomEvent).detail?.time; if (typeof t === 'number') { setState({ currentTime: Math.max(0, Math.min(getState().duration, t)), playing: false }); applyCameraFromState(true); } };
+  const onAddShot = () => { addShot(`Shot ${getState().shots.length + 1}`); toast('Shot added'); };
+  window.addEventListener('studio:add-camera-key', onAddCamKey);
+  window.addEventListener('studio:clear-camera-keys', onClearCamKeys);
+  window.addEventListener('studio:goto-shot', onGotoShot as EventListener);
+  window.addEventListener('studio:add-shot', onAddShot);
+  window.addEventListener('studio:save', onSave);
+  window.addEventListener('studio:save-as', onSaveAs);
+  window.addEventListener('studio:new', onNew);
+  window.addEventListener('studio:export', onExport);
+  const onAutoSkin = (() => {
+    const mesh = activeSkinMesh;
+    if (!mesh?.skeleton?.bones?.length) { toast('No active skinned mesh/bones. Bind a skinned model or use figure skeleton.', 'error'); return; }
+    const weights = autoAssignWeights(mesh);
+    const bones = mesh.skeleton.bones.map((b: any) => b.name);
+    setSkinSettings({ enabled: true, weights, selectedBone: getState().skin.selectedBone && bones.includes(getState().skin.selectedBone) ? getState().skin.selectedBone : (bones[0] || 'hips') });
+    window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones } }));
+    skinWeightsApplied = true;
+    toast('Auto weights applied (distance-based).');
+  }) as EventListener;
+  window.addEventListener('studio:import', onImport as EventListener);
+  window.addEventListener('studio:detached', onDetached);
+  window.addEventListener('studio:auto-skin-weights', onAutoSkin);
+  const onAutoSkinY = (() => {
+    const mesh = activeSkinMesh;
+    const geo = mesh.geometry;
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const bones = mesh.skeleton?.bones || [];
+    if (!bones.length) { toast('No bones on active mesh', 'error'); return; }
+    // simple Y-band assignment: map vertex Y to nearest bone by bone world Y
+    mesh.updateMatrixWorld(true);
+    const boneWorldY = bones.map((b: any) => { const v = new THREE.Vector3(); b.getWorldPosition(v); return { name: b.name, y: v.y }; });
+    const weights: Record<string, number[]> = {};
+    bones.forEach((b:any)=>weights[b.name]=new Array(pos.count).fill(0));
+    const v = new THREE.Vector3();
+    for (let i=0;i<pos.count;i++) {
+      v.set(pos.getX(i), pos.getY(i), pos.getZ(i));
+      v.applyMatrix4(mesh.matrixWorld);
+      // find two nearest bones by Y
+      const sorted = boneWorldY.map(b => ({ name: b.name, d: Math.abs(v.y - b.y) })).sort((a,b)=>a.d-b.d).slice(0,2);
+      const sum = sorted.reduce((a,b)=>a + 1/(b.d+0.001), 0) || 1;
+      sorted.forEach(s => { weights[s.name][i] = (1/(s.d+0.001))/sum; });
+    }
+    setSkinSettings({ enabled: true, weights, selectedBone: bones[0]?.name || getState().skin.selectedBone });
+    window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones: bones.map((b:any)=>b.name) } }));
+    skinWeightsApplied = true;
+  }) as EventListener;
+  window.addEventListener('studio:auto-skin-weights-y', onAutoSkinY);
+  const onBindModel = (() => {
+    const s = getState();
+    const propId = s.selectedPropId;
+    if (!propId) { toast('Select an imported GLB prop first', 'error'); return; }
+    const obj = propObjects.get(propId);
+    if (!obj) { toast('Selected prop not found', 'error'); return; }
+    let found: THREE.SkinnedMesh | null = null;
+    obj.traverse((n: any) => { if (!found && n.isSkinnedMesh) found = n as THREE.SkinnedMesh; });
+    if (!found) { toast('No skinned mesh found in selected model', 'error'); return; }
+    const foundMesh = found as THREE.SkinnedMesh;
+    activeSkinMesh = foundMesh;
+    activeSkinSource = 'model';
+    // populate bone names as info
+    const bones = (foundMesh.skeleton?.bones || []).map((b: any) => b.name).filter(Boolean);
+    if (bones.length) {
+      window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones } }));
+      // set selected bone to first if current not in list
+      if (!bones.includes(getState().skin.selectedBone || '')) setSkinSettings({ selectedBone: bones[0], enabled: true });
+      else setSkinSettings({ enabled: true });
+    } else {
+      setSkinSettings({ enabled: true });
+    }
+    toast(`Bound imported skinned mesh (${bones.length} bones)`);
+  }) as EventListener;
+  const onBindFigure = (() => {
+    activeSkinMesh = skinned.mesh;
+    activeSkinSource = 'figure';
+    const bones = skinned.mesh.skeleton?.bones?.map((b: any) => b.name) || [];
+    if (bones.length) window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones } }));
+    setSkinSettings({ enabled: true, selectedBone: getState().skin.selectedBone || bones[0] || 'hips' });
+    toast('Using figure skeleton');
+  }) as EventListener;
+  const onExtractWeights = (() => {
+    const mesh = activeSkinMesh;
+    const geo = mesh.geometry;
+    const si = geo.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+    const sw = geo.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+    if (!si || !sw) { toast('No skin weights found on active mesh', 'error'); return; }
+    const bones = mesh.skeleton?.bones?.map((b:any)=>b.name) || [];
+    const weights: Record<string, number[]> = {};
+    bones.forEach((b:string)=>weights[b]=new Array(sw.count).fill(0));
+    for (let i=0;i<sw.count;i++) {
+      for (let k=0;k<4;k++) {
+        const bi = si.getComponent(i,k);
+        const w = sw.getComponent(i,k);
+        const name = bones[bi];
+        if (name && weights[name]) weights[name][i] = (weights[name][i] || 0) + w;
+      }
+    }
+    setSkinSettings({ weights, enabled: true, selectedBone: bones[0] || getState().skin.selectedBone });
+    window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones } }));
+    toast(`Extracted weights from ${bones.length} bones`);
+  }) as EventListener;
+  const onResetSkeletonPose = (() => {
+    activeSkinMesh.skeleton?.bones?.forEach((b: any) => { b.rotation.set(0,0,0); b.position.set(0,0,0); });
+    activeSkinMesh.skeleton?.bones?.forEach((b: any) => b.updateMatrixWorld(true));
+    toast('Skeleton pose reset (bind/reset)');
+  }) as EventListener;
+  const onRetargetPose = (() => {
+    const s = getState();
+    const map = s.skin.boneMap || {};
+    const bones = activeSkinMesh.skeleton?.bones || [];
+    if (!bones.length) { toast('No active skeleton bones', 'error'); return; }
+    let applied = 0;
+    for (const b of bones as any[]) {
+      const joint = map[b.name];
+      if (!joint) continue;
+      // copy local rotation as approximation (retarget foundation)
+      setJointRotation(joint, 'x', b.rotation.x);
+      setJointRotation(joint, 'y', b.rotation.y);
+      setJointRotation(joint, 'z', b.rotation.z);
+      applied++;
+    }
+    if (!applied) toast('No mapped bones matched. Use Auto-Map Bones first.', 'error');
+    else toast(`Retargeted pose for ${applied} mapped bones`);
+  }) as EventListener;
+  window.addEventListener('studio:bind-selected-model', onBindModel);
+  window.addEventListener('studio:bind-figure', onBindFigure);
+  window.addEventListener('studio:extract-skin-weights', onExtractWeights);
+  window.addEventListener('studio:reset-skeleton-pose', onResetSkeletonPose);
+  window.addEventListener('studio:retarget-skin-pose', onRetargetPose);
+
+  const onKey = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+    if (!e.ctrlKey && !e.metaKey) {
+      if (e.key.toLowerCase() === 'g') setState({ tool: 'translate' });
+      if (e.key.toLowerCase() === 'r') setState({ tool: 'rotate' });
+      if (e.key.toLowerCase() === 's') setState({ tool: 'scale' });
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
+  const draftTimer = window.setInterval(() => { if (getState().dirty) saveDraft(getCameraSnapshot()); }, 5000);
+  const serverAutosave = window.setInterval(async () => {
+    const s = getState();
+    if (!s.dirty || !s.currentProjectId) return;
+    try {
+      const title = (s.projectTitle || '').trim() || 'Untitled Figure';
+      const { project } = await updateProject(s.currentProjectId, title, toSceneData(getCameraSnapshot()));
+      markSaved(project.id, project.title, (project as any).updated_at ?? null);
+      saveDraft(getCameraSnapshot());
+    } catch { /* silent; local draft still exists */ }
+  }, 30000);
+
+  const params = new URLSearchParams(window.location.search);
+  const projectId = params.get('project');
+  if (projectId) {
+    try {
+      const { project } = await getProject(projectId);
+      const cam = loadSceneData(project.scene_data, project.id, project.title, (project as any).updated_at ?? null);
+      applyCameraSnapshot(cam);
+      toast(`Loaded "${project.title}"`);
+    } catch (err) { toast((err as Error).message, 'error'); }
+  } else {
+    const draft = loadDraft();
+    if (draft?.sceneData) {
+      const cam = loadSceneData(draft.sceneData, draft.projectId ?? null, draft.title, draft.serverUpdatedAt ?? null);
+      applyCameraSnapshot(cam);
+      if (draft.projectId) setState({ dirty: true });
+      toast('Recovered local draft');
+    }
+  }
+
+  const beforeUnload = (e: BeforeUnloadEvent) => { if (!getState().dirty) return; e.preventDefault(); e.returnValue = ''; };
+  window.addEventListener('beforeunload', beforeUnload);
+
+  // Initial paint
+  applySettingsToScene();
+  syncPropObjects();
+  syncPropMaterials();
+  syncPanels();
+  updateTimeline();
+  updateInspector();
+  updateHierarchy();
+  updateScenePanel();
+  updateGraph();
+  nlaPanel.render();
+  physicsPanel.render();
+  pluginPanel.render();
+  collabPanel.render();
+  weightPaintPanel.render();
+  materialPanel.render();
+  cameraTimelinePanel.render();
+  syncSelectionRing();
+  syncGizmo();
+  syncOnionSkins();
+  syncSkinnedFigure();
+  reloadPlugins().catch(() => {});
+
+  const onSetTool = ((e: CustomEvent) => { const tool = e.detail?.tool; if (tool) setState({ tool }); }) as EventListener;
+  window.addEventListener('studio:set-tool', onSetTool);
+
+  return () => {
+    window.removeEventListener('studio:add-camera-key', onAddCamKey);
+    window.removeEventListener('studio:clear-camera-keys', onClearCamKeys);
+    window.removeEventListener('studio:goto-shot', onGotoShot as EventListener);
+    window.removeEventListener('studio:add-shot', onAddShot);
+    window.removeEventListener('studio:save', onSave);
+    window.removeEventListener('studio:save-as', onSaveAs);
+    window.removeEventListener('studio:new', onNew);
+    window.removeEventListener('studio:export', onExport);
+    window.removeEventListener('studio:import', onImport as EventListener);
+    window.removeEventListener('studio:detached', onDetached);
+    window.removeEventListener('studio:set-tool', onSetTool);
+    window.removeEventListener('studio:auto-skin-weights', onAutoSkin);
+    window.removeEventListener('studio:auto-skin-weights-y', onAutoSkinY);
+    window.removeEventListener('studio:bind-selected-model', onBindModel);
+    window.removeEventListener('studio:bind-figure', onBindFigure);
+    window.removeEventListener('studio:extract-skin-weights', onExtractWeights);
+    window.removeEventListener('studio:reset-skeleton-pose', onResetSkeletonPose);
+    window.removeEventListener('studio:retarget-skin-pose', onRetargetPose);
+    window.removeEventListener('beforeunload', beforeUnload);
+    window.removeEventListener('keydown', onKey);
+    window.clearInterval(draftTimer);
+    window.clearInterval(serverAutosave);
+    try { collabPanel.disconnect(); } catch {}
+    (updateTimeline as any).dispose?.();
+    stopLoop();
+    unsubscribe();
+    modelMixers.forEach((m) => m.stopAllAction());
+    modelMixers.clear();
+    audioEl.pause();
+    audioEl.src = '';
+    window.removeEventListener('resize', syncComposerSize);
+    (composer as any)?.dispose?.();
+    if (hdriTex) { try { hdriTex.dispose(); } catch {} }
+    pmrem.dispose();
+    draco.dispose();
+    paintSystem.dispose();
+    gizmo.dispose();
+    rig.controls.dispose();
+    disposeScene(ctx.scene);
+    ctx.dispose();
+  };
+}
+
+function safeName(name: string) {
+  return (name || 'figure').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'figure';
+}

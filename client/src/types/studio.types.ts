@@ -1,0 +1,399 @@
+import type * as THREE from 'three';
+
+export type ToolMode = 'orbit' | 'translate' | 'rotate' | 'scale' | 'paint' | 'weight-paint';
+export type InteractionLock = 'none' | 'panel-drag' | 'joint-drag' | 'camera-orbit' | 'gizmo-drag';
+
+export interface JointRotation {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Keyframe {
+  id: string;
+  time: number;
+  joints: Record<string, JointRotation>;
+  props?: Record<string, PropTransform>;
+  easing?: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step' | 'bezier';
+  bezier?: [number, number, number, number]; // cubic-bezier(x1,y1,x2,y2)
+}
+
+// ---- NLA (Non-Linear Animation) ----
+export interface NlaClip {
+  id: string;
+  name: string;
+  start: number;      // source start in clip-local time
+  end: number;        // source end
+  keyframes: Keyframe[];
+}
+export interface NlaStrip {
+  id: string;
+  clipId: string;
+  trackId: string;
+  start: number;      // placement on timeline
+  length: number;
+  offset: number;     // in-clip offset
+  blendIn: number;
+  blendOut: number;
+  muted: boolean;
+  speed?: number;     // timewarp
+  repeat?: number;    // number of loops (1 = once)
+}
+export interface NlaTrack {
+  id: string;
+  name: string;
+  muted: boolean;
+  solo: boolean;
+  order: number;
+}
+export interface NlaState {
+  tracks: NlaTrack[];
+  clips: NlaClip[];
+  strips: NlaStrip[];
+  activeClipId: string | null;
+}
+
+export interface PropTransform {
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+}
+
+export interface PbrMaterial {
+  color: string;
+  metalness: number;
+  roughness: number;
+  emissive?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  transparent?: boolean;
+  wireframe?: boolean;
+  baseMap?: string;      // data URL
+  normalMap?: string;
+  roughnessMap?: string;
+  metalnessMap?: string;
+  emissiveMap?: string;
+  aoMap?: string;
+  uvScale?: [number, number];
+  uvOffset?: [number, number];
+  uvRotation?: number;
+}
+
+export interface SceneProp {
+  id: string;
+  name: string;
+  kind: 'box' | 'sphere' | 'cone' | 'model' | 'plane' | 'capsule';
+  color: string;
+  transform: PropTransform;
+  modelData?: string; // data URL for imported GLB
+  material?: PbrMaterial;
+  physics?: PhysicsBodyConfig;
+}
+
+export interface PaintStroke {
+  points: [number, number][]; // uv coords 0..1
+  color: string;
+  size: number; // uv radius
+}
+
+export interface PaintSticker {
+  id: string;
+  text: string;
+  x: number; // uv
+  y: number; // uv
+  size: number;
+  rotation: number;
+}
+
+export interface PartPaint {
+  strokes: PaintStroke[];
+  stickers: PaintSticker[];
+}
+
+// ---- Skinning / Weight Paint ----
+export interface SkinWeightVertex {
+  // up to 4 bone influences per vertex
+  joints: string[];
+  weights: number[];
+}
+export interface SkinData {
+  enabled: boolean;
+  // per joint weight map as a flat array aligned to the skinned mesh vertices (stored sparsely by vertex index for compactness)
+  weights: Record<string, number[]>; // jointName -> weight per vertex (0..1)
+  selectedBone: string | null;
+  brushSize: number;
+  brushStrength: number;
+  mode: 'paint' | 'smooth' | 'erase';
+  autoNormalize: boolean;
+  mirrorX: boolean;
+  bindPose: Record<string, JointRotation>;
+  boneMap?: Record<string, string>; // importedBone -> figureJoint
+}
+
+// ---- Physics ----
+export type PhysicsBodyType = 'static' | 'dynamic' | 'kinematic';
+export interface PhysicsBodyConfig {
+  enabled: boolean;
+  type: PhysicsBodyType;
+  mass: number;
+  restitution: number;
+  friction: number;
+  damping: number;
+}
+export interface PhysicsConstraint {
+  id: string;
+  a: string; // prop id
+  b: string; // prop id
+  restLength: number;
+  stiffness: number;
+}
+export interface PhysicsWorldSettings {
+  enabled: boolean;
+  gravity: [number, number, number];
+  substeps: number;
+  groundY: number;
+  constraints?: PhysicsConstraint[];
+}
+export interface PhysicsState {
+  world: PhysicsWorldSettings;
+  // runtime bodies tracked by prop id (config stored on prop.physics too)
+}
+
+// ---- Plugins ----
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  entry: string; // JS source (inline) or data URL
+  enabled: boolean;
+}
+export interface PluginRuntime {
+  id: string;
+  status: 'loaded' | 'error' | 'disabled';
+  error?: string;
+  commands?: { id: string; label: string; run: () => void }[];
+}
+
+// ---- Collaboration ----
+export interface CollabUser {
+  id: string;
+  name: string;
+  color: string;
+  selectedJoint?: string | null;
+  selectedPropId?: string | null;
+  cursor?: { x: number; y: number } | null;
+  lastSeen: number;
+}
+export interface CollabState {
+  enabled: boolean;
+  room: string;
+  connected: boolean;
+  userId: string;
+  userName: string;
+  users: Record<string, CollabUser>;
+  status: string;
+}
+
+export type QualityPreset = 'low' | 'medium' | 'high';
+
+export interface FogSettings {
+  enabled: boolean;
+  color: string;
+  near: number;
+  far: number;
+}
+
+export interface PostSettings {
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  bloomRadius: number;
+  bloomThreshold: number;
+}
+
+export interface EnvironmentSettings {
+  hdriDataUrl?: string;
+  hdriEnabled: boolean;
+  hdriAsBackground: boolean;
+  hdriIntensity: number;
+}
+
+export interface CameraKeyframe {
+  id: string;
+  time: number;
+  position: [number, number, number];
+  target: [number, number, number];
+  fov?: number;
+  easing?: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step' | 'bezier';
+  bezier?: [number, number, number, number];
+}
+
+export interface CameraShot {
+  id: string;
+  name: string;
+  cameraTime: number;
+  duration: number;
+}
+
+export interface AudioTrack {
+  name: string;
+  dataUrl: string;
+  volume: number;
+  offset: number; // seconds, positive shifts audio later
+  muted: boolean;
+}
+
+export interface SceneSettings {
+  background: string;
+  enforceJointLimits: boolean;
+  interpolation: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step';
+  figure: { color: string; metalness: number; roughness: number; emissive?: string; emissiveIntensity?: number; opacity?: number; wireframe?: boolean; baseMap?: string; normalMap?: string; roughnessMap?: string; metalnessMap?: string; emissiveMap?: string; aoMap?: string; uvScale?: [number, number]; uvOffset?: [number, number]; uvRotation?: number };
+  lights: {
+    ambient: { color: string; intensity: number };
+    key: { color: string; intensity: number };
+    fill: { color: string; intensity: number };
+    rim: { color: string; intensity: number };
+  };
+  exposure: number;
+  gridVisible: boolean;
+  shadowsEnabled: boolean;
+  onionSkinEnabled: boolean;
+  ikEnabled: boolean;
+  autoKeyEnabled: boolean;
+  fps: number;
+  quality: QualityPreset;
+  fog: FogSettings;
+  post: PostSettings;
+  environment: EnvironmentSettings;
+}
+
+export interface SceneData {
+  version: number;
+  joints: Record<string, JointRotation>;
+  keyframes: Keyframe[];
+  timeline: { duration: number; currentTime: number; playing: boolean; loop?: boolean; playbackSpeed?: number };
+  meta?: { title?: string; exportedAt?: string; updatedAt?: string };
+  camera?: { position: [number, number, number]; target: [number, number, number] };
+  cameraKeyframes?: CameraKeyframe[];
+  shots?: CameraShot[];
+  audio?: AudioTrack | null;
+  settings?: SceneSettings;
+  selectedJoint?: string | null;
+  props?: SceneProp[];
+  selectedPropId?: string | null;
+  paint?: Record<string, PartPaint>;
+  nla?: NlaState;
+  physics?: PhysicsWorldSettings;
+  skin?: SkinData;
+  plugins?: PluginManifest[];
+}
+
+export interface AppState {
+  tool: ToolMode;
+  selectedJoint: string | null;
+  selectedJoints: string[];
+  selectedPropId: string | null;
+  playing: boolean;
+  loop: boolean;
+  playbackSpeed: number;
+  currentTime: number;
+  duration: number;
+  rangeStart: number;
+  rangeEnd: number;
+  keyframes: Keyframe[];
+  props: SceneProp[];
+  paint: Record<string, PartPaint>;
+  inspectorVisible: boolean;
+  timelineVisible: true | false;
+  hierarchyVisible: boolean;
+  scenePanelVisible: boolean;
+  inspectorPosition: { x: number; y: number };
+  currentProjectId: string | null;
+  projectTitle: string;
+  dirty: boolean;
+  lastSavedAt: string | null;
+  lastSavedServerUpdatedAt: string | null;
+  snapEnabled: boolean;
+  snapDegrees: number;
+  settings: SceneSettings;
+  lockedJoints: string[];
+  poseClipboard: Record<string, JointRotation> | null;
+  // new systems
+  nla: NlaState;
+  nlaPanelVisible: boolean;
+  physics: PhysicsWorldSettings;
+  physicsPanelVisible: boolean;
+  skin: SkinData;
+  weightPaintVisible: boolean;
+  plugins: PluginManifest[];
+  pluginPanelVisible: boolean;
+  collab: CollabState;
+  collabPanelVisible: boolean;
+  // cinematic
+  cameraKeyframes: CameraKeyframe[];
+  shots: CameraShot[];
+  activeShotId: string | null;
+  audio: AudioTrack | null;
+}
+
+export interface ProjectSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project extends ProjectSummary {
+  scene_data: SceneData;
+}
+
+export const JOINT_NAMES = [
+  'hips','spine','neck','head',
+  'shoulderL','upperArmL','forearmL','handL',
+  'shoulderR','upperArmR','forearmR','handR',
+  'thighL','shinL','footL',
+  'thighR','shinR','footR',
+] as const;
+
+export type JointName = (typeof JOINT_NAMES)[number];
+
+export function defaultSettings(): SceneSettings {
+  return {
+    background: '#0b0d12',
+    enforceJointLimits: true,
+    interpolation: 'easeInOut',
+    figure: { color: '#c8cbe0', metalness: 0.15, roughness: 0.45 },
+    lights: {
+      ambient: { color: '#ffffff', intensity: 0.35 },
+      key: { color: '#fff1e0', intensity: 2.1 },
+      fill: { color: '#7c6cff', intensity: 0.9 },
+      rim: { color: '#43d6c0', intensity: 1.2 },
+    },
+    exposure: 1,
+    gridVisible: true,
+    shadowsEnabled: true,
+    onionSkinEnabled: false,
+    ikEnabled: false,
+    autoKeyEnabled: true,
+    fps: 30,
+    quality: 'high',
+    fog: { enabled: false, color: '#0b0d12', near: 8, far: 35 },
+    post: { bloomEnabled: false, bloomStrength: 0.35, bloomRadius: 0.4, bloomThreshold: 0.85 },
+    environment: { hdriEnabled: false, hdriAsBackground: true, hdriIntensity: 1 },
+  };
+}
+
+export function defaultNla(): NlaState {
+  return { tracks: [{ id: 'track-base', name: 'Base', muted: false, solo: false, order: 0 }], clips: [], strips: [], activeClipId: null };
+}
+export function defaultPhysics(): PhysicsWorldSettings {
+  return { enabled: false, gravity: [0, -9.81, 0], substeps: 2, groundY: 0 };
+}
+export function defaultSkin(): SkinData {
+  return { enabled: false, weights: {}, selectedBone: 'hips', brushSize: 0.2, brushStrength: 0.35, mode: 'paint', autoNormalize: true, mirrorX: false, bindPose: {}, boneMap: {} };
+}
+export function defaultCollab(userName = 'Artist'): CollabState {
+  const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+  return { enabled: false, room: 'default', connected: false, userId: id, userName, users: {}, status: 'offline' };
+}

@@ -1,0 +1,16 @@
+:root{
+  --bg:#0a0c10;
+  --bg-soft:#12161d;
+  --panel:rgba(16,19,26,.94);
+  --panel-solid:#141821;
+  --border:rgba(255,255,255,.08);
+  --border-strong:rgba(255,255,255,.16);
+  --text:#e7ebf2;
+  --muted:#8b93a3;
+  --accent:#5f8cff;
+  --accent-2:#4fd1b5;
+  --danger:#ff6b6b;
+  --radius:8px;
+  --shadow:0 6px 18px rgba(0,0,0,.28);
+  --font:"Space Grotesk",system-ui,-apple-system,Segoe UI,sans-serif;
+}

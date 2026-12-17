@@ -1,0 +1,235 @@
+import {
+  captureKeyframe,
+  clearAllKeyframes,
+  copyPose,
+  deleteKeyframeAt,
+  deleteKeyframeById,
+  duplicateCurrentKeyframe,
+  getState,
+  mirrorPoseAtCurrentTime,
+  moveKeyframeById,
+  nudgeCurrentTime,
+  offsetAllKeyframes,
+  pastePose,
+  setDuration,
+  setState,
+  updateSettings,
+  snapKeyframesToFps,
+} from '../state/appStore';
+import { makePanelDraggable } from '../interactions/panelDragger';
+
+export function mountTimelineBar(root: HTMLElement) {
+  const panel = document.createElement('div');
+  panel.className = 'panel timeline';
+  panel.innerHTML = `
+    <header data-handle>
+      <span>Timeline</span>
+      <span class="panel-sub" data-status></span>
+    </header>
+    <div class="body">
+      <div class="timeline-top">
+        <div class="controls">
+          <button data-play title="Play/Pause (Space)">Play</button>
+          <button data-key title="Capture keyframe at current time (K)">Keyframe</button>
+          <button data-del-key class="ghost" title="Delete keyframe at current time">Delete Key</button>
+          <button data-dup-key class="ghost" title="Duplicate current keyframe">Duplicate Key</button>
+          <button data-copy class="ghost" title="Copy pose">Copy Pose</button>
+          <button data-paste class="ghost" title="Paste pose">Paste Pose</button>
+          <button data-mirror class="ghost" title="Mirror pose">Mirror</button>
+          <button data-clear-all class="ghost danger-text" title="Clear all keyframes">Clear Keys</button>
+          <label class="inline"><input type="checkbox" data-loop checked /> Loop</label>
+        </div>
+        <div class="controls">
+          <label class="inline">Speed
+            <select data-speed>
+              <option value="0.25">0.25x</option>
+              <option value="0.5">0.5x</option>
+              <option value="1" selected>1x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2x</option>
+            </select>
+          </label>
+          <label class="inline">Duration
+            <input type="number" min="1" max="120" step="1" value="10" data-duration style="width:72px" />
+          </label>
+          <label class="inline">FPS
+            <input type="number" min="1" max="120" step="1" value="30" data-fps style="width:60px" />
+          </label>
+          <label class="inline">Range
+            <input type="number" min="0" step="0.1" value="0" data-range-start style="width:64px" />
+            <input type="number" min="0" step="0.1" value="10" data-range-end style="width:64px" />
+          </label>
+        </div>
+      </div>
+
+      <div class="timeline-track-wrap">
+        <input type="range" min="0" max="10" step="0.01" value="0" data-time />
+        <div class="keyframe-markers" data-markers></div>
+      </div>
+
+      <div class="timeline-bottom">
+        <div data-label>0.00s / 10.00s</div>
+        <div class="controls">
+          <button class="ghost" data-step="-0.05">-0.05s</button>
+          <button class="ghost" data-step="0.05">+0.05s</button>
+          <button class="ghost" data-prev-kf>Prev KF</button>
+          <button class="ghost" data-next-kf>Next KF</button>
+          <label class="inline">Key time <input type="number" min="0" step="0.01" data-kf-time style="width:80px" /></label>
+          <button class="ghost small" data-kf-move>Move Key</button>
+          <label class="inline">Offset <input type="number" step="0.05" value="0" data-offset style="width:70px" /></label>
+          <button class="ghost small" data-offset-apply>Offset All</button>
+          <button class="ghost small" data-snap-fps>Snap FPS</button>
+          <span class="muted small">Space play/pause � K keyframe � click/drag markers � double-click marker delete</span>
+        </div>
+      </div>
+      <div class="muted small" style="margin-top:8px;">Keyframes (dope sheet): <span data-kf-list></span></div>
+    </div>`;
+  root.appendChild(panel);
+
+  const range = panel.querySelector<HTMLInputElement>('[data-time]')!;
+  const label = panel.querySelector<HTMLElement>('[data-label]')!;
+  const play = panel.querySelector<HTMLButtonElement>('[data-play]')!;
+  const markers = panel.querySelector<HTMLElement>('[data-markers]')!;
+  const status = panel.querySelector<HTMLElement>('[data-status]')!;
+  const loop = panel.querySelector<HTMLInputElement>('[data-loop]')!;
+  const speed = panel.querySelector<HTMLSelectElement>('[data-speed]')!;
+  const duration = panel.querySelector<HTMLInputElement>('[data-duration]')!;
+  const rangeStart = panel.querySelector<HTMLInputElement>('[data-range-start]')!;
+  const rangeEnd = panel.querySelector<HTMLInputElement>('[data-range-end]')!;
+  const fps = panel.querySelector<HTMLInputElement>('[data-fps]')!;
+
+  range.addEventListener('input', () => {
+    setState({ currentTime: Number(range.value), playing: false });
+  });
+
+  play.addEventListener('click', () => setState({ playing: !getState().playing }));
+  panel.querySelector('[data-key]')?.addEventListener('click', () => captureKeyframe());
+  panel.querySelector('[data-del-key]')?.addEventListener('click', () => deleteKeyframeAt(getState().currentTime));
+  panel.querySelector('[data-dup-key]')?.addEventListener('click', () => duplicateCurrentKeyframe(0.25));
+  panel.querySelector('[data-copy]')?.addEventListener('click', () => copyPose());
+  panel.querySelector('[data-paste]')?.addEventListener('click', () => { if (!pastePose()) { /* no-op */ } });
+  panel.querySelector('[data-mirror]')?.addEventListener('click', () => mirrorPoseAtCurrentTime());
+  panel.querySelector('[data-clear-all]')?.addEventListener('click', () => { if (confirm('Clear all keyframes?')) clearAllKeyframes(); });
+
+  loop.addEventListener('change', () => setState({ loop: loop.checked }));
+  speed.addEventListener('change', () => setState({ playbackSpeed: Number(speed.value) }));
+  duration.addEventListener('change', () => setDuration(Number(duration.value || 10)));
+  fps.addEventListener('change', () => updateSettings({ fps: Math.max(1, Math.min(120, Number(fps.value) || 30)) }));
+  rangeStart.addEventListener('change', () => { const s = getState(); setState({ rangeStart: Math.max(0, Math.min(Number(rangeStart.value), s.rangeEnd)) }); });
+  rangeEnd.addEventListener('change', () => { const s = getState(); setState({ rangeEnd: Math.max(s.rangeStart, Math.min(Number(rangeEnd.value), s.duration)) }); });
+
+  panel.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      nudgeCurrentTime(Number(btn.dataset.step));
+      setState({ playing: false });
+    });
+  });
+  panel.querySelector('[data-prev-kf]')?.addEventListener('click', () => {
+    const s = getState(); const prev = [...s.keyframes].map(k=>k.time).sort((a,b)=>b-a).find(t => t < s.currentTime - 0.001);
+    if (prev !== undefined) setState({ currentTime: prev, playing: false });
+  });
+  panel.querySelector('[data-next-kf]')?.addEventListener('click', () => {
+    const s = getState(); const next = [...s.keyframes].map(k=>k.time).sort((a,b)=>a-b).find(t => t > s.currentTime + 0.001);
+    if (next !== undefined) setState({ currentTime: next, playing: false });
+  });
+
+  const kfTimeInput = panel.querySelector<HTMLInputElement>('[data-kf-time]')!;
+  panel.querySelector('[data-kf-move]')?.addEventListener('click', () => {
+    const s = getState();
+    const current = s.keyframes.find((k) => Math.abs(k.time - s.currentTime) < 0.01);
+    if (!current) return;
+    const t = Math.max(0, Math.min(s.duration, Number(kfTimeInput.value)));
+    moveKeyframeById(current.id, t);
+  });
+  const offsetInput = panel.querySelector<HTMLInputElement>('[data-offset]')!;
+  panel.querySelector('[data-snap-fps]')?.addEventListener('click', () => { snapKeyframesToFps(); });
+  panel.querySelector('[data-offset-apply]')?.addEventListener('click', () => {
+    offsetAllKeyframes(Number(offsetInput.value));
+  });
+
+  const onKey = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      setState({ playing: !getState().playing });
+    } else if (e.key.toLowerCase() === 'k') {
+      captureKeyframe();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
+  makePanelDraggable(panel, panel.querySelector<HTMLElement>('[data-handle]')!);
+
+  function renderMarkers() {
+    const s = getState();
+    markers.innerHTML = '';
+    const list = panel.querySelector<HTMLElement>('[data-kf-list]')!;
+    list.innerHTML = '';
+    s.keyframes.forEach((kf) => {
+      const btn = document.createElement('button');
+      btn.className = 'kf-marker';
+      btn.style.left = `${(kf.time / Math.max(s.duration, 0.001)) * 100}%`;
+      btn.title = `Keyframe @ ${kf.time.toFixed(2)}s (drag to move, double-click delete)`;
+      if (Math.abs(kf.time - s.currentTime) < 0.01) btn.classList.add('active');
+      btn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        btn.setPointerCapture(e.pointerId);
+        const onMove = (ev: PointerEvent) => {
+          const rect = markers.getBoundingClientRect();
+          const ratio = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+          moveKeyframeById(kf.id, ratio * getState().duration);
+        };
+        const onUp = (ev: PointerEvent) => {
+          btn.releasePointerCapture(ev.pointerId);
+          btn.removeEventListener('pointermove', onMove);
+          btn.removeEventListener('pointerup', onUp);
+          btn.removeEventListener('pointercancel', onUp);
+        };
+        btn.addEventListener('pointermove', onMove);
+        btn.addEventListener('pointerup', onUp);
+        btn.addEventListener('pointercancel', onUp);
+      });
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setState({ currentTime: kf.time, playing: false });
+      });
+      btn.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        deleteKeyframeById(kf.id);
+      });
+      markers.appendChild(btn);
+
+      const chip = document.createElement('button');
+      chip.className = 'ghost small';
+      chip.style.marginRight = '4px';
+      chip.style.marginTop = '4px';
+      chip.textContent = `${kf.time.toFixed(2)}s`;
+      chip.title = 'Jump to keyframe (double-click to delete)';
+      chip.addEventListener('click', () => setState({ currentTime: kf.time, playing: false }));
+      chip.addEventListener('dblclick', () => deleteKeyframeById(kf.id));
+      list.appendChild(chip);
+    });
+    if (!s.keyframes.length) list.textContent = 'none';
+  }
+
+  const update = () => {
+    const s = getState();
+    range.max = String(s.duration);
+    range.value = String(s.currentTime);
+    label.textContent = `${s.currentTime.toFixed(2)}s / ${s.duration.toFixed(2)}s � ${s.keyframes.length} keyframes`;
+    play.textContent = s.playing ? 'Pause' : 'Play';
+    loop.checked = s.loop;
+    speed.value = String(s.playbackSpeed);
+    duration.value = String(s.duration);
+    if (document.activeElement !== fps) fps.value = String(s.settings.fps ?? 30);
+    if (document.activeElement !== rangeStart) rangeStart.value = String((s.rangeStart ?? 0).toFixed(2));
+    if (document.activeElement !== rangeEnd) rangeEnd.value = String((s.rangeEnd ?? s.duration).toFixed(2));
+    status.textContent = s.playing ? 'Playing' : 'Paused';
+    const currentKf = s.keyframes.find((k) => Math.abs(k.time - s.currentTime) < 0.01);
+    if (document.activeElement !== kfTimeInput) kfTimeInput.value = (currentKf?.time ?? s.currentTime).toFixed(2);
+    renderMarkers();
+  };
+  (update as any).dispose = () => window.removeEventListener('keydown', onKey);
+  return update;
+}

@@ -1,0 +1,317 @@
+import { getState, samplePoseAt, setState, setJointRotationAtKeyframe, moveKeyframe, deleteKeyframeById, captureKeyframe, pushHistory, setKeyframeEasing } from '../state/appStore';
+import { makePanelDraggable } from '../interactions/panelDragger';
+
+export function mountGraphPanel(root: HTMLElement) {
+  const panel = document.createElement('div');
+  panel.className = 'panel graph-panel';
+  panel.style.cssText = 'right:16px;bottom:220px;width:420px;';
+  panel.innerHTML = `
+    <header data-handle>
+      <span>Curve Graph</span>
+      <span class="panel-sub" data-graph-label>Selected joint</span>
+    </header>
+    <div class="body" style="padding:8px;">
+      <canvas data-graph width="520" height="220" style="width:100%;height:220px;display:block;border-radius:8px;background:#0f1320;cursor:crosshair;"></canvas>
+      <div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="tip" data-tip="Red=X Green=Y Blue=Z. Click key to select/drag. Double-click add key. Delete removes selected key. Select a key then set easing/bezier below.">i</span>
+        <span class="muted small" data-graph-sel>Editable keyframes</span>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <label class="small">Key easing
+          <select data-kf-easing>
+            <option value="">(default)</option>
+            <option value="linear">linear</option>
+            <option value="easeIn">easeIn</option>
+            <option value="easeOut">easeOut</option>
+            <option value="easeInOut">easeInOut</option>
+            <option value="step">step</option>
+            <option value="bezier">bezier</option>
+          </select>
+        </label>
+      </div>
+      <div data-bezier-wrap style="margin-top:8px;display:none;">
+        <div class="muted small" style="margin-bottom:4px;">Bezier handles (drag points)</div>
+        <canvas data-bezier width="180" height="180" style="width:180px;height:180px;border-radius:8px;background:#0f1320;cursor:crosshair;display:block;"></canvas>
+        <div class="muted small" data-bezier-val style="margin-top:4px;"></div>
+      </div>
+    </div>`;
+  root.appendChild(panel);
+  makePanelDraggable(panel, panel.querySelector<HTMLElement>('[data-handle]')!);
+  const canvas = panel.querySelector<HTMLCanvasElement>('[data-graph]')!;
+  const label = panel.querySelector<HTMLElement>('[data-graph-label]')!;
+  const selLabel = panel.querySelector<HTMLElement>('[data-graph-sel]')!;
+  const easingSel = panel.querySelector<HTMLSelectElement>('[data-kf-easing]')!;
+  const bezierWrap = panel.querySelector<HTMLElement>('[data-bezier-wrap]')!;
+  const bezierCanvas = panel.querySelector<HTMLCanvasElement>('[data-bezier]')!;
+  const bezierVal = panel.querySelector<HTMLElement>('[data-bezier-val]')!;
+  const bctx = bezierCanvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d')!;
+
+  type Sel = { keyframeId: string; axis: 'x'|'y'|'z' } | null;
+  let selected: Sel = null;
+  let dragging: Sel = null;
+
+  const colors: Array<{ key: 'x'|'y'|'z'; color: string }> = [
+    { key: 'x', color: '#ff6b7a' },
+    { key: 'y', color: '#7dff9a' },
+    { key: 'z', color: '#6aa8ff' },
+  ];
+
+  function getPlot(joint: string) {
+    const s = getState();
+    const duration = Math.max(0.001, s.duration);
+    const samples = 200;
+    let min = -1, max = 1;
+    for (let i = 0; i <= samples; i++) {
+      const t = (i / samples) * duration;
+      const pose = samplePoseAt(t)[joint] || { x: 0, y: 0, z: 0 };
+      min = Math.min(min, pose.x, pose.y, pose.z);
+      max = Math.max(max, pose.x, pose.y, pose.z);
+    }
+    const pad = Math.max(0.2, (max - min) * 0.15);
+    min -= pad; max += pad;
+    const mapY = (v: number) => canvas.height - ((v - min) / (max - min || 1)) * canvas.height;
+    const unmapY = (py: number) => min + ((canvas.height - py) / canvas.height) * (max - min || 1);
+    const mapX = (t: number) => (t / duration) * canvas.width;
+    const unmapX = (px: number) => (px / canvas.width) * duration;
+    return { duration, mapX, mapY, unmapX, unmapY, min, max };
+  }
+
+  function hitTest(e: PointerEvent) {
+    const s = getState();
+    const joint = s.selectedJoint;
+    if (!joint) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const { mapX, mapY } = getPlot(joint);
+    const keyframes = s.keyframes.filter((k) => k.joints && k.joints[joint]);
+    let best: { keyframeId: string; axis: 'x'|'y'|'z'; d: number } | null = null;
+    for (const kf of keyframes) {
+      const pose = kf.joints[joint];
+      for (const ch of colors) {
+        const px = mapX(kf.time);
+        const py = mapY(pose[ch.key]);
+        const d = Math.hypot(px - x, py - y);
+        if (d <= 8 && (!best || d < best.d)) best = { keyframeId: kf.id, axis: ch.key, d };
+      }
+    }
+    return best;
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const s = getState();
+    const joint = s.selectedJoint;
+    if (!joint) return;
+    const hit = hitTest(e);
+    if (hit) {
+      selected = { keyframeId: hit.keyframeId, axis: hit.axis };
+      dragging = selected;
+      pushHistory();
+      canvas.setPointerCapture(e.pointerId);
+      selLabel.textContent = `Selected ${hit.axis.toUpperCase()} key`;
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    setState({ currentTime: ratio * getState().duration, playing: false });
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const s = getState();
+    const joint = s.selectedJoint;
+    if (!joint) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const { unmapX, unmapY } = getPlot(joint);
+    const t = Math.max(0, Math.min(s.duration, unmapX(x)));
+    const v = unmapY(y);
+    // apply value then time without spamming history
+    setJointRotationAtKeyframe(dragging.keyframeId, joint, dragging.axis, v, { recordHistory: false });
+    moveKeyframe(dragging.keyframeId, t, { recordHistory: false });
+  });
+
+  const endDrag = (e: PointerEvent) => { if (dragging) { dragging = null; canvas.releasePointerCapture?.(e.pointerId); } };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  canvas.addEventListener('dblclick', (e) => {
+    const s = getState();
+    const joint = s.selectedJoint;
+    if (!joint) return;
+    const rect = canvas.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const t = ratio * s.duration;
+    setState({ currentTime: t, playing: false });
+    captureKeyframe(t); // creates key with sampled pose at time
+    // If user double-clicked near a curve, nudge that axis to clicked value.
+    const { unmapY } = getPlot(joint);
+    const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const val = unmapY(y);
+    const hit = hitTest(e as unknown as PointerEvent);
+    // find keyframe at t
+    const kf = getState().keyframes.find(k => Math.abs(k.time - Math.max(0,Math.min(getState().duration,t))) < 0.001);
+    if (kf && hit) {
+      setJointRotationAtKeyframe(kf.id, joint, hit.axis, val);
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!selected) return;
+    const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      deleteKeyframeById(selected.keyframeId);
+      selected = null;
+      selLabel.textContent = 'Selected key deleted';
+    }
+  });
+
+  easingSel.addEventListener('change', () => {
+    if (!selected) return;
+    const kf = getState().keyframes.find(k => k.id === selected!.keyframeId);
+    if (!kf) return;
+    const v = easingSel.value as any;
+    setKeyframeEasing(kf.id, v, v === 'bezier' ? (kf.bezier || [0.25,0.1,0.25,1]) : undefined);
+  });
+
+  function getSelectedKeyframe() {
+    if (!selected) return null;
+    return getState().keyframes.find(k => k.id === selected!.keyframeId) || null;
+  }
+
+  function drawBezierEditor() {
+    const kf = getSelectedKeyframe();
+    const isBezier = !!kf && kf.easing === 'bezier';
+    bezierWrap.style.display = isBezier ? '' : 'none';
+    if (!isBezier || !kf) return;
+    const b = kf.bezier || [0.25,0.1,0.25,1];
+    const w = bezierCanvas.width, h = bezierCanvas.height, pad = 18;
+    const map = (x:number,y:number) => [pad + x*(w-pad*2), h - (pad + y*(h-pad*2))] as const;
+    const unmap = (px:number,py:number) => [Math.min(1,Math.max(0,(px-pad)/(w-pad*2))), Math.min(1,Math.max(0,((h-py)-pad)/(h-pad*2)))] as const;
+    bctx.clearRect(0,0,w,h); bctx.fillStyle='#0f1320'; bctx.fillRect(0,0,w,h);
+    bctx.strokeStyle='#2a3358'; bctx.strokeRect(pad,pad,w-pad*2,h-pad*2);
+    // grid
+    bctx.strokeStyle='#1f2740'; for(let i=1;i<4;i++){ const t=i/4; const [x]=map(t,0); const [,y]=map(0,t); bctx.beginPath(); bctx.moveTo(x,pad); bctx.lineTo(x,h-pad); bctx.stroke(); bctx.beginPath(); bctx.moveTo(pad,y); bctx.lineTo(w-pad,y); bctx.stroke(); }
+    const p0 = map(0,0), p1 = map(b[0],b[1]), p2 = map(b[2],b[3]), p3 = map(1,1);
+    bctx.strokeStyle='#888'; bctx.beginPath(); bctx.moveTo(p0[0],p0[1]); bctx.lineTo(p1[0],p1[1]); bctx.lineTo(p2[0],p2[1]); bctx.lineTo(p3[0],p3[1]); bctx.stroke();
+    bctx.strokeStyle='#43d6c0'; bctx.lineWidth=2; bctx.beginPath(); bctx.moveTo(p0[0],p0[1]); bctx.bezierCurveTo(p1[0],p1[1],p2[0],p2[1],p3[0],p3[1]); bctx.stroke(); bctx.lineWidth=1;
+    for (const [p,col] of [[p1,'#ffb86b'],[p2,'#7c6cff']] as const) { bctx.fillStyle=col; bctx.beginPath(); bctx.arc(p[0],p[1],6,0,Math.PI*2); bctx.fill(); bctx.strokeStyle='#fff'; bctx.stroke(); }
+    bctx.fillStyle='#fff'; bctx.fillRect(p0[0]-3,p0[1]-3,6,6); bctx.fillRect(p3[0]-3,p3[1]-3,6,6);
+    bezierVal.textContent = `cubic-bezier(${b.map(n=>Number(n.toFixed(2))).join(', ')})`;
+    (bezierCanvas as any).__bezierMap = { map, unmap, b: [...b] as [number,number,number,number] };
+  }
+
+  let bezierDrag: 0|1|null = null;
+  bezierCanvas.addEventListener('pointerdown', (e) => {
+    const kf = getSelectedKeyframe();
+    if (!kf || kf.easing !== 'bezier') return;
+    const m = (bezierCanvas as any).__bezierMap; if (!m) return;
+    const rect = bezierCanvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (bezierCanvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (bezierCanvas.height / rect.height);
+    const p1 = m.map(m.b[0], m.b[1]); const p2 = m.map(m.b[2], m.b[3]);
+    const d1 = Math.hypot(p1[0]-x,p1[1]-y); const d2 = Math.hypot(p2[0]-x,p2[1]-y);
+    if (d1 < 10 || d2 < 10) { bezierDrag = d1 <= d2 ? 0 : 1; pushHistory(); bezierCanvas.setPointerCapture(e.pointerId); }
+  });
+  bezierCanvas.addEventListener('pointermove', (e) => {
+    if (bezierDrag === null) return;
+    const kf = getSelectedKeyframe();
+    if (!kf || kf.easing !== 'bezier') return;
+    const m = (bezierCanvas as any).__bezierMap; if (!m) return;
+    const rect = bezierCanvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) * (bezierCanvas.width / rect.width);
+    const y = (e.clientY - rect.top) * (bezierCanvas.height / rect.height);
+    const [nx, ny] = m.unmap(x,y);
+    const b = [...(kf.bezier || [0.25,0.1,0.25,1])] as [number,number,number,number];
+    if (bezierDrag === 0) { b[0]=nx; b[1]=ny; } else { b[2]=nx; b[3]=ny; }
+    // no history spam: direct state mutation via setKeyframeEasing pushes history, so do manual update
+    const next = getState().keyframes.map(k => ({...k, joints: { ...k.joints }, props: k.props ? { ...k.props } : undefined }));
+    const nk = next.find(k => k.id === kf.id);
+    if (nk) { nk.easing = 'bezier'; nk.bezier = b; setState({ keyframes: next, dirty: true }); }
+  });
+  const endBezier = () => { bezierDrag = null; };
+  bezierCanvas.addEventListener('pointerup', endBezier);
+  bezierCanvas.addEventListener('pointercancel', endBezier);
+
+  return () => {
+    const s = getState();
+    const joint = s.selectedJoint;
+    label.textContent = joint ? `Joint: ${joint} (${s.settings.interpolation})` : 'No joint selected';
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#0f1320';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // grid
+    ctx.strokeStyle = '#1f2740';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const y = (i / 4) * canvas.height;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+    }
+    for (let i = 0; i <= 10; i++) {
+      const x = (i / 10) * canvas.width;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+    }
+
+    if (!joint) {
+      ctx.fillStyle = '#8a93ad';
+      ctx.font = '12px sans-serif';
+      ctx.fillText('Select a joint to view/edit curves', 12, 20);
+      return;
+    }
+
+    const { duration, mapX, mapY } = getPlot(joint);
+
+    // zero line
+    ctx.strokeStyle = '#3a4466';
+    ctx.beginPath(); ctx.moveTo(0, mapY(0)); ctx.lineTo(canvas.width, mapY(0)); ctx.stroke();
+
+    // draw sampled curves for each channel
+    for (const ch of colors) {
+      ctx.strokeStyle = ch.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let i = 0; i <= 200; i++) {
+        const t = (i / 200) * duration;
+        const pose = samplePoseAt(t)[joint] || { x: 0, y: 0, z: 0 };
+        const x = mapX(t);
+        const y = mapY(pose[ch.key]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // draw keyframe points
+    const keyframes = s.keyframes.filter((k) => k.joints && k.joints[joint]);
+    for (const kf of keyframes) {
+      const pose = kf.joints[joint];
+      if (!pose) continue;
+      const kfX = mapX(kf.time);
+      for (const ch of colors) {
+        const kfY = mapY(pose[ch.key]);
+        const isSel = selected && selected.keyframeId === kf.id && selected.axis === ch.key;
+        ctx.fillStyle = isSel ? '#ffffff' : ch.color;
+        ctx.beginPath();
+        ctx.arc(kfX, kfY, isSel ? 6 : 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = isSel ? ch.color : '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // current time
+    const cx = mapX(s.currentTime);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, canvas.height); ctx.stroke();
+
+    if (selected) selLabel.textContent = `Selected ${selected.axis.toUpperCase()} key (drag to edit, Del to remove)`;
+    const sk = getSelectedKeyframe();
+    if (document.activeElement !== easingSel) easingSel.value = sk?.easing || '';
+    drawBezierEditor();
+  };
+}
