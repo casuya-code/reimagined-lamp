@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom, duplicateProp } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom, duplicateProp, removePropertyTrack } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -312,8 +312,8 @@ export function mountScenePanel(root: HTMLElement) {
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Property Tracks (Phase 3)</div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
-        <label class="small">Target <select data-track-target style="max-width:150px;"><option value="settings">settings</option><option value="camera">camera</option><option value="fog">fog</option><option value="water">water</option><option value="post">post</option><option value="light.key">light.key</option><option value="light.fill">light.fill</option><option value="light.rim">light.rim</option><option value="material.figure">material.figure</option></select></label>
-        <label class="small">Property <select data-track-prop style="max-width:150px;"><option value="exposure">exposure</option><option value="fov">fov</option><option value="density">density</option><option value="level">level</option><option value="waveHeight">waveHeight</option><option value="opacity">opacity</option><option value="roughness">roughness</option><option value="intensity">intensity</option><option value="bloomStrength">bloomStrength</option><option value="bloomThreshold">bloomThreshold</option><option value="dofFocus">dofFocus</option><option value="dofMaxBlur">dofMaxBlur</option></select></label>
+        <label class="small">Target <select data-track-target style="max-width:150px;"><option value="settings">settings</option><option value="camera">camera</option><option value="fog">fog</option><option value="water">water</option><option value="post">post</option><option value="light.key">light.key</option><option value="light.fill">light.fill</option><option value="light.rim">light.rim</option><option value="material.figure">material.figure</option><option value="prop:selected">prop:selected</option></select></label>
+        <label class="small">Property <select data-track-prop style="max-width:150px;"><option value="exposure">exposure</option><option value="fov">fov</option><option value="density">density</option><option value="near">near</option><option value="far">far</option><option value="level">level</option><option value="waveHeight">waveHeight</option><option value="opacity">opacity</option><option value="roughness">roughness</option><option value="intensity">intensity</option><option value="bloomStrength">bloomStrength</option><option value="bloomThreshold">bloomThreshold</option><option value="dofFocus">dofFocus</option><option value="dofMaxBlur">dofMaxBlur</option><option value="x">x</option><option value="y">y</option><option value="z">z</option></select></label>
         <label class="small">Value <input data-track-value type="number" step="0.1" style="width:80px" value="1"/></label>
       </div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -321,9 +321,13 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-key-exposure>Key Exposure</button>
         <button class="ghost small" data-key-fog>Key Fog Density</button>
         <button class="ghost small" data-key-water>Key Water Level</button>
+        <button class="ghost small" data-key-cam-fov>Key Cam FOV</button>
+        <button class="ghost small" data-key-light>Key KeyLight</button>
         <button class="ghost small" data-key-prop>Key Prop Pos</button>
+        <button class="ghost small" data-key-prop-rot>Key Prop Rot</button>
       </div>
       <div class="muted small" data-track-count style="margin-bottom:8px;"></div>
+      <div data-track-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Pose Library (local)</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -802,19 +806,32 @@ export function mountScenePanel(root: HTMLElement) {
   });
   panel.querySelector('[data-track-key]')?.addEventListener('click', () => {
     const s = getState();
-    const target = (panel.querySelector<HTMLSelectElement>('[data-track-target]')?.value || 'settings').trim();
+    let target = (panel.querySelector<HTMLSelectElement>('[data-track-target]')?.value || 'settings').trim();
     const property = (panel.querySelector<HTMLSelectElement>('[data-track-prop]')?.value || 'exposure').trim();
     const value = Number((panel.querySelector<HTMLInputElement>('[data-track-value]') as HTMLInputElement)?.value ?? 1);
+    if (target === 'prop:selected') {
+      const p = s.props.find((x:any)=>x.id===s.selectedPropId);
+      if (!p) { alert('Select a prop first.'); return; }
+      target = `prop:${p.id}`;
+    }
     setPropertyTrackKey(target, property, s.currentTime, value);
   });
   panel.querySelector('[data-key-exposure]')?.addEventListener('click', () => { const s=getState(); setPropertyTrackKey('settings','exposure', s.currentTime, Number(s.settings.exposure ?? 1)); });
   panel.querySelector('[data-key-fog]')?.addEventListener('click', () => { const s=getState(); setPropertyTrackKey('fog','density', s.currentTime, Number(s.settings.fog?.density ?? 0.02)); });
   panel.querySelector('[data-key-water]')?.addEventListener('click', () => { const s=getState(); setPropertyTrackKey('water','level', s.currentTime, Number((s as any).water?.level ?? 0)); });
+  panel.querySelector('[data-key-cam-fov]')?.addEventListener('click', () => { const s=getState(); setPropertyTrackKey('camera','fov', s.currentTime, Number((s as any).camera?.fov ?? 50)); });
+  panel.querySelector('[data-key-light]')?.addEventListener('click', () => { const s=getState(); setPropertyTrackKey('light.key','intensity', s.currentTime, Number(s.settings.lights?.key?.intensity ?? 2.1)); });
   panel.querySelector('[data-key-prop]')?.addEventListener('click', () => {
     const s=getState(); const p = s.props.find((x:any)=>x.id===s.selectedPropId); if(!p) { alert('Select a prop first.'); return; }
     setPropertyTrackKey(`prop:${p.id}`, 'position.x', s.currentTime, p.transform.position[0]);
     setPropertyTrackKey(`prop:${p.id}`, 'position.y', s.currentTime, p.transform.position[1]);
     setPropertyTrackKey(`prop:${p.id}`, 'position.z', s.currentTime, p.transform.position[2]);
+  });
+  panel.querySelector('[data-key-prop-rot]')?.addEventListener('click', () => {
+    const s=getState(); const p = s.props.find((x:any)=>x.id===s.selectedPropId); if(!p) { alert('Select a prop first.'); return; }
+    setPropertyTrackKey(`prop:${p.id}`, 'rotation.x', s.currentTime, p.transform.rotation[0]);
+    setPropertyTrackKey(`prop:${p.id}`, 'rotation.y', s.currentTime, p.transform.rotation[1]);
+    setPropertyTrackKey(`prop:${p.id}`, 'rotation.z', s.currentTime, p.transform.rotation[2]);
   });
   panel.querySelector('[data-path-instances]')?.addEventListener('click', () => {
     const s = getState();
@@ -977,7 +994,13 @@ export function mountScenePanel(root: HTMLElement) {
       const pc = panel.querySelector<HTMLInputElement>('[data-p-color]'); if (pc && document.activeElement !== pc) pc.value = selP.color || '#ffffff';
     }
     const trackCount = panel.querySelector<HTMLElement>('[data-track-count]');
-    if (trackCount) trackCount.textContent = `Tracks: ${(((getState() as any).tracks)||[]).length}`;
+    const tracks = (((getState() as any).tracks)||[]) as any[];
+    if (trackCount) trackCount.textContent = `Tracks: ${tracks.length}`;
+    const tListEl = panel.querySelector<HTMLElement>('[data-track-list]');
+    if (tListEl) {
+      tListEl.innerHTML = tracks.map((t:any)=>`<div style="display:flex;gap:6px;align-items:center;margin:2px 0;"><span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;">${t.target}.${t.property} (${(t.keys||[]).length})</span><button class="ghost small danger-text" data-track-del="${t.id}">x</button></div>`).join('') || '<div class="muted small">No tracks.</div>';
+      tListEl.querySelectorAll<HTMLButtonElement>('[data-track-del]').forEach(btn=>btn.addEventListener('click', ()=> removePropertyTrack(btn.dataset.trackDel!)));
+    }
     const pListEl = panel.querySelector<HTMLElement>('[data-particles-list]');
     if (pListEl) {
       pListEl.innerHTML = pList.map((p:any)=>`<div style="display:flex;gap:6px;align-items:center;margin:2px 0;"><label class="inline small" style="flex:1;"><input type="checkbox" data-p-enabled="${p.id}" ${p.enabled!==false?'checked':''}/> ${p.name||p.preset||p.id.slice(0,6)}</label><button class="ghost small" data-p-pick="${p.id}">Edit</button><button class="ghost small danger-text" data-p-del="${p.id}">x</button></div>`).join('') || '<div class="muted small">No emitters.</div>';

@@ -1067,6 +1067,11 @@ export function movePropertyTrackKey(trackId: string, keyId: string, time: numbe
   track.keys.sort((a:any,b:any)=>a.time-b.time);
   setState({ ...( { tracks } as any), dirty: true });
 }
+export function removePropertyTrack(trackId: string) {
+  pushHistory();
+  const tracks = (((state as any).tracks || []) as any[]).filter((t:any)=>t.id !== trackId);
+  setState({ ...( { tracks } as any), dirty: true });
+}
 export function setPropertyTrackKeyEasing(trackId: string, keyId: string, easing: any, bezier?: [number,number,number,number]) {
   pushHistory();
   const tracks = (((state as any).tracks || []) as any[]).map((t) => ({ ...t, keys: [...(t.keys||[]).map((k:any)=>({ ...k }))] }));
