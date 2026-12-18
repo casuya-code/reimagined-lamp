@@ -295,10 +295,12 @@ export interface WaterSettings {
   waveSpeed: number;
   waveHeight: number;
   envIntensity: number;
+  foam: number; // 0..1
+  foamColor: string;
 }
 
 export function defaultWater(): WaterSettings {
-  return { enabled: false, level: 0, size: 24, color: '#2c7f9e', opacity: 0.82, roughness: 0.12, waveSpeed: 1, waveHeight: 0.08, envIntensity: 1 };
+  return { enabled: false, level: 0, size: 24, color: '#2c7f9e', opacity: 0.82, roughness: 0.12, waveSpeed: 1, waveHeight: 0.08, envIntensity: 1, foam: 0.35, foamColor: '#dff7ff' };
 }
 
 export interface CameraKeyframe {

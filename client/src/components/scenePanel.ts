@@ -186,6 +186,7 @@ export function mountScenePanel(root: HTMLElement) {
         <label>Opacity / Rough</label><input type="number" min="0.05" max="1" step="0.01" data-water-opacity /><input type="number" min="0" max="1" step="0.01" data-water-roughness />
         <label>Wave H / Speed</label><input type="number" min="0" max="1" step="0.01" data-water-wave-h /><input type="number" min="0" max="5" step="0.05" data-water-wave-speed />
         <label>Env reflect</label><input type="number" min="0" max="3" step="0.05" data-water-env /><span class="muted small">HDRI/reflections</span>
+        <label>Foam / Color</label><input type="number" min="0" max="1" step="0.01" data-water-foam /><input type="color" data-water-foam-color />
       </div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Constraints (lite)</div>
@@ -414,6 +415,8 @@ export function mountScenePanel(root: HTMLElement) {
   const waterWaveH = panel.querySelector<HTMLInputElement>('[data-water-wave-h]')!;
   const waterWaveSpeed = panel.querySelector<HTMLInputElement>('[data-water-wave-speed]')!;
   const waterEnv = panel.querySelector<HTMLInputElement>('[data-water-env]')!;
+  const waterFoam = panel.querySelector<HTMLInputElement>('[data-water-foam]')!;
+  const waterFoamColor = panel.querySelector<HTMLInputElement>('[data-water-foam-color]')!;
   waterEnabled.addEventListener('change', () => setWater({ enabled: waterEnabled.checked }));
   waterColor.addEventListener('input', () => setWater({ color: waterColor.value }));
   waterLevel.addEventListener('input', () => setWater({ level: Number(waterLevel.value) }));
@@ -423,6 +426,8 @@ export function mountScenePanel(root: HTMLElement) {
   waterWaveH.addEventListener('input', () => setWater({ waveHeight: Number(waterWaveH.value) }));
   waterWaveSpeed.addEventListener('input', () => setWater({ waveSpeed: Number(waterWaveSpeed.value) }));
   waterEnv.addEventListener('input', () => setWater({ envIntensity: Number(waterEnv.value) }));
+  waterFoam.addEventListener('input', () => setWater({ foam: Number(waterFoam.value) }));
+  waterFoamColor.addEventListener('input', () => setWater({ foamColor: waterFoamColor.value }));
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
   onion.addEventListener('change', () => updateSettings({ onionSkinEnabled: onion.checked }));
   const ik = panel.querySelector<HTMLInputElement>('[data-ik]')!;
@@ -583,6 +588,8 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== waterWaveH) waterWaveH.value = String(w.waveHeight ?? 0.08);
     if (document.activeElement !== waterWaveSpeed) waterWaveSpeed.value = String(w.waveSpeed ?? 1);
     if (document.activeElement !== waterEnv) waterEnv.value = String(w.envIntensity ?? 1);
+    if (document.activeElement !== waterFoam) waterFoam.value = String(w.foam ?? 0.35);
+    if (document.activeElement !== waterFoamColor) waterFoamColor.value = w.foamColor || '#dff7ff';
     onion.checked = st.onionSkinEnabled;
     ik.checked = st.ikEnabled;
     autokey.checked = st.autoKeyEnabled;

@@ -28,10 +28,10 @@ Implemented in the web studio so far:
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 - Lip-sync markers: timed viseme cues (intensity/hold) overlay morph targets during playback/scrub.
 - Constraints (lite): parent-prop-to-joint and aim-joint-at-prop constraints, stored in scene and applied at runtime/export frames.
-- Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave controls.
+- Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls (procedural foam layer; not shoreline simulation).
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: full IK/FK + constraints, authored facial rig/phoneme auto-retarget libraries, shoreline/foam simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + pole/limit constraints, authored facial rig/phoneme auto-retarget libraries, true shoreline depth-blend water simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
