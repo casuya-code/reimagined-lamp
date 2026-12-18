@@ -1,4 +1,4 @@
-import {
+﻿import {
   captureKeyframe,
   clearAllKeyframes,
   copyPose,
@@ -26,20 +26,32 @@ export function mountTimelineBar(root: HTMLElement) {
       <span>Timeline</span>
       <span class="panel-sub" data-status></span>
     </header>
-    <div class="body">
-      <div class="timeline-top">
-        <div class="controls">
-          <button data-play title="Play/Pause (Space)">Play</button>
-          <button data-key title="Capture keyframe at current time (K)">Keyframe</button>
-          <button data-del-key class="ghost" title="Delete keyframe at current time">Delete Key</button>
-          <button data-dup-key class="ghost" title="Duplicate current keyframe">Duplicate Key</button>
-          <button data-copy class="ghost" title="Copy pose">Copy Pose</button>
-          <button data-paste class="ghost" title="Paste pose">Paste Pose</button>
-          <button data-mirror class="ghost" title="Mirror pose">Mirror</button>
-          <button data-clear-all class="ghost danger-text" title="Clear all keyframes">Clear Keys</button>
-          <label class="inline"><input type="checkbox" data-loop checked /> Loop</label>
+    <div class="body timeline-body">
+      <div class="tl-row tl-transport">
+        <div class="tl-group">
+          <button class="ghost small" data-prev-kf title="Previous keyframe">|&lt;</button>
+          <button class="ghost small" data-step="-0.05" title="Step back 0.05s">-</button>
+          <button data-play class="primary small tl-play" title="Play/Pause (Space)">Play</button>
+          <button class="ghost small" data-step="0.05" title="Step forward 0.05s">+</button>
+          <button class="ghost small" data-next-kf title="Next keyframe">&gt;|</button>
         </div>
-        <div class="controls">
+        <div class="tl-time" data-label>0.00s / 10.00s</div>
+        <div class="tl-group">
+          <button data-key class="small" title="Capture keyframe at current time (K)">+ Key</button>
+          <button data-dup-key class="ghost small" title="Duplicate current keyframe">Dup</button>
+          <button data-del-key class="ghost small danger-text" title="Delete keyframe at current time">Del</button>
+        </div>
+      </div>
+
+      <div class="timeline-track-wrap tl-track">
+        <input type="range" min="0" max="10" step="0.01" value="0" data-time />
+        <div class="keyframe-markers" data-markers></div>
+      </div>
+
+      <div class="tl-row tl-meta">
+        <div class="tl-group tl-compact">
+          <label class="inline">Dur <input type="number" min="1" max="120" step="1" value="10" data-duration style="width:62px" /></label>
+          <label class="inline">FPS <input type="number" min="1" max="120" step="1" value="30" data-fps style="width:54px" /></label>
           <label class="inline">Speed
             <select data-speed>
               <option value="0.25">0.25x</option>
@@ -49,40 +61,27 @@ export function mountTimelineBar(root: HTMLElement) {
               <option value="2">2x</option>
             </select>
           </label>
-          <label class="inline">Duration
-            <input type="number" min="1" max="120" step="1" value="10" data-duration style="width:72px" />
-          </label>
-          <label class="inline">FPS
-            <input type="number" min="1" max="120" step="1" value="30" data-fps style="width:60px" />
-          </label>
-          <label class="inline">Range
-            <input type="number" min="0" step="0.1" value="0" data-range-start style="width:64px" />
-            <input type="number" min="0" step="0.1" value="10" data-range-end style="width:64px" />
-          </label>
+          <label class="inline"><input type="checkbox" data-loop checked /> Loop</label>
         </div>
-      </div>
-
-      <div class="timeline-track-wrap">
-        <input type="range" min="0" max="10" step="0.01" value="0" data-time />
-        <div class="keyframe-markers" data-markers></div>
-      </div>
-
-      <div class="timeline-bottom">
-        <div data-label>0.00s / 10.00s</div>
-        <div class="controls">
-          <button class="ghost" data-step="-0.05">-0.05s</button>
-          <button class="ghost" data-step="0.05">+0.05s</button>
-          <button class="ghost" data-prev-kf>Prev KF</button>
-          <button class="ghost" data-next-kf>Next KF</button>
-          <label class="inline">Key time <input type="number" min="0" step="0.01" data-kf-time style="width:80px" /></label>
-          <button class="ghost small" data-kf-move>Move Key</button>
-          <label class="inline">Offset <input type="number" step="0.05" value="0" data-offset style="width:70px" /></label>
-          <button class="ghost small" data-offset-apply>Offset All</button>
-          <button class="ghost small" data-snap-fps>Snap FPS</button>
-          <span class="muted small">Space play/pause � K keyframe � click/drag markers � double-click marker delete</span>
+        <div class="tl-group tl-compact">
+          <label class="inline">Range <input type="number" min="0" step="0.1" value="0" data-range-start style="width:58px" />–<input type="number" min="0" step="0.1" value="10" data-range-end style="width:58px" /></label>
+          <label class="inline">Key <input type="number" min="0" step="0.01" data-kf-time style="width:68px" /></label>
+          <button class="ghost small" data-kf-move>Move</button>
+          <button class="ghost small" data-snap-fps>Snap</button>
         </div>
+        <details class="tl-more">
+          <summary class="ghost small btn">More</summary>
+          <div class="tl-more-menu">
+            <button data-copy class="ghost small" title="Copy pose">Copy Pose</button>
+            <button data-paste class="ghost small" title="Paste pose">Paste Pose</button>
+            <button data-mirror class="ghost small" title="Mirror pose">Mirror</button>
+            <label class="inline">Offset <input type="number" step="0.05" value="0" data-offset style="width:64px" /></label>
+            <button class="ghost small" data-offset-apply>Offset All</button>
+            <button data-clear-all class="ghost small danger-text" title="Clear all keyframes">Clear All Keys</button>
+          </div>
+        </details>
       </div>
-      <div class="muted small" style="margin-top:8px;">Keyframes (dope sheet): <span data-kf-list></span></div>
+      <div class="tl-keys muted small">Keys: <span data-kf-list></span></div>
     </div>`;
   root.appendChild(panel);
 
@@ -217,7 +216,7 @@ export function mountTimelineBar(root: HTMLElement) {
     const s = getState();
     range.max = String(s.duration);
     range.value = String(s.currentTime);
-    label.textContent = `${s.currentTime.toFixed(2)}s / ${s.duration.toFixed(2)}s � ${s.keyframes.length} keyframes`;
+    label.textContent = `${s.currentTime.toFixed(2)}s / ${s.duration.toFixed(2)}s  •  ${s.keyframes.length} keys`;
     play.textContent = s.playing ? 'Pause' : 'Play';
     loop.checked = s.loop;
     speed.value = String(s.playbackSpeed);
