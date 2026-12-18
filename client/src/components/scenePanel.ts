@@ -45,8 +45,11 @@ export function mountScenePanel(root: HTMLElement) {
           <option value="custom">Custom</option>
         </select>
       </div>
+            <div class="axis-grid" style="margin-bottom:8px;">
+        <label>W x H</label><input type="number" min="64" max="4096" step="1" data-export-w /><input type="number" min="64" max="4096" step="1" data-export-h />
+      </div>
       <div class="axis-grid" style="margin-bottom:8px;">
-        <label>W × H</label><input type="number" min="64" max="4096" step="1" data-export-w /><input type="number" min="64" max="4096" step="1" data-export-h />
+        <label>Export FPS</label><input type="number" min="1" max="60" step="1" data-export-fps /><span class="muted small">MP4/Seq</span>
       </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-limits /> Enforce joint limits</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grid /> Show grid</label>
@@ -180,6 +183,11 @@ export function mountScenePanel(root: HTMLElement) {
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Water (shader-lite)</div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-water-enabled /> Enable water plane</label>
+      <div class="controls wrap" style="margin:6px 0 8px;">
+        <button class="ghost small" data-water-preset="calm">Calm</button>
+        <button class="ghost small" data-water-preset="ocean">Ocean</button>
+        <button class="ghost small" data-water-preset="storm">Storm</button>
+      </div>
       <div class="field"><label>Water color</label><input type="color" data-water-color /></div>
       <div class="axis-grid" style="margin-bottom:8px;">
         <label>Level / Size</label><input type="number" min="-10" max="10" step="0.05" data-water-level /><input type="number" min="2" max="200" step="1" data-water-size />
@@ -318,6 +326,7 @@ export function mountScenePanel(root: HTMLElement) {
   const exportPreset = panel.querySelector<HTMLSelectElement>('[data-export-preset]')!;
   const exportW = panel.querySelector<HTMLInputElement>('[data-export-w]')!;
   const exportH = panel.querySelector<HTMLInputElement>('[data-export-h]')!;
+  const exportFps = panel.querySelector<HTMLInputElement>('[data-export-fps]')!;
   function applyExportPreset(preset: string) {
     const aspect = getState().settings.renderAspect || '16:9';
     const ratio = aspect === '4:3' ? 4/3 : aspect === '1:1' ? 1 : aspect === '2.39:1' ? 2.39 : 16/9;
@@ -329,6 +338,7 @@ export function mountScenePanel(root: HTMLElement) {
   exportPreset.addEventListener('change', () => applyExportPreset(exportPreset.value));
   exportW.addEventListener('input', () => updateSettings({ exportPreset: 'custom', exportWidth: Math.max(64, Math.min(4096, Number(exportW.value) || 1920)) }));
   exportH.addEventListener('input', () => updateSettings({ exportPreset: 'custom', exportHeight: Math.max(64, Math.min(4096, Number(exportH.value) || 1080)) }));
+  exportFps.addEventListener('input', () => updateSettings({ fps: Math.max(1, Math.min(60, Number(exportFps.value) || 30)) }));
   const hdriEnabled = panel.querySelector<HTMLInputElement>('[data-hdri-enabled]')!;
   const hdriBg = panel.querySelector<HTMLInputElement>('[data-hdri-bg]')!;
   const hdriIntensity = panel.querySelector<HTMLInputElement>('[data-hdri-intensity]')!;
@@ -458,6 +468,14 @@ export function mountScenePanel(root: HTMLElement) {
   waterEnv.addEventListener('input', () => setWater({ envIntensity: Number(waterEnv.value) }));
   waterFoam.addEventListener('input', () => setWater({ foam: Number(waterFoam.value) }));
   waterFoamColor.addEventListener('input', () => setWater({ foamColor: waterFoamColor.value }));
+  panel.querySelectorAll('[data-water-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = (btn as HTMLButtonElement).dataset.waterPreset;
+      if (preset === 'calm') setWater({ enabled: true, level: 0, opacity: 0.72, roughness: 0.08, waveHeight: 0.03, waveSpeed: 0.35, envIntensity: 1.1, foam: 0.15 });
+      if (preset === 'ocean') setWater({ enabled: true, level: 0, opacity: 0.82, roughness: 0.12, waveHeight: 0.12, waveSpeed: 0.9, envIntensity: 1.4, foam: 0.45 });
+      if (preset === 'storm') setWater({ enabled: true, level: 0, opacity: 0.9, roughness: 0.22, waveHeight: 0.22, waveSpeed: 1.4, envIntensity: 0.9, foam: 0.8 });
+    });
+  });
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
   onion.addEventListener('change', () => updateSettings({ onionSkinEnabled: onion.checked }));
   const ik = panel.querySelector<HTMLInputElement>('[data-ik]')!;
@@ -564,6 +582,7 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== exportPreset) exportPreset.value = st.exportPreset || 'viewport';
     if (document.activeElement !== exportW) exportW.value = String(st.exportWidth ?? 1920);
     if (document.activeElement !== exportH) exportH.value = String(st.exportHeight ?? 1080);
+    if (document.activeElement !== exportFps) exportFps.value = String(st.fps ?? 30);
     limits.checked = st.enforceJointLimits;
     grid.checked = st.gridVisible;
     shadows.checked = st.shadowsEnabled;

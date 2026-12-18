@@ -43,9 +43,15 @@ export function mountTimelineBar(root: HTMLElement) {
         </div>
       </div>
 
-      <div class="timeline-track-wrap tl-track">
-        <input type="range" min="0" max="10" step="0.01" value="0" data-time />
-        <div class="keyframe-markers" data-markers></div>
+      <div class="tl-track-scroll" data-track-scroll>
+        <div class="tl-track-inner" data-track-inner>
+          <div class="tl-ruler" data-ruler></div>
+          <div class="timeline-track-wrap tl-track">
+            <div class="tl-range" data-range-bg></div>
+            <input type="range" min="0" max="10" step="0.01" value="0" data-time />
+            <div class="keyframe-markers" data-markers></div>
+          </div>
+        </div>
       </div>
 
       <div class="tl-row tl-meta">
@@ -62,6 +68,8 @@ export function mountTimelineBar(root: HTMLElement) {
             </select>
           </label>
           <label class="inline"><input type="checkbox" data-loop checked /> Loop</label>
+          <label class="inline">Zoom <input type="range" min="40" max="240" step="10" value="100" data-zoom style="width:90px" /></label>
+          <button class="ghost small" data-fit-range title="Fit view to range">Fit</button>
         </div>
         <div class="tl-group tl-compact">
           <label class="inline">Range <input type="number" min="0" step="0.1" value="0" data-range-start style="width:58px" />–<input type="number" min="0" step="0.1" value="10" data-range-end style="width:58px" /></label>
@@ -96,6 +104,11 @@ export function mountTimelineBar(root: HTMLElement) {
   const rangeStart = panel.querySelector<HTMLInputElement>('[data-range-start]')!;
   const rangeEnd = panel.querySelector<HTMLInputElement>('[data-range-end]')!;
   const fps = panel.querySelector<HTMLInputElement>('[data-fps]')!;
+  const zoom = panel.querySelector<HTMLInputElement>('[data-zoom]')!;
+  const trackInner = panel.querySelector<HTMLElement>('[data-track-inner]')!;
+  const ruler = panel.querySelector<HTMLElement>('[data-ruler]')!;
+  const rangeBg = panel.querySelector<HTMLElement>('[data-range-bg]')!;
+  const trackScroll = panel.querySelector<HTMLElement>('[data-track-scroll]')!;
 
   range.addEventListener('input', () => {
     setState({ currentTime: Number(range.value), playing: false });
@@ -144,6 +157,23 @@ export function mountTimelineBar(root: HTMLElement) {
   panel.querySelector('[data-snap-fps]')?.addEventListener('click', () => { snapKeyframesToFps(); });
   panel.querySelector('[data-offset-apply]')?.addEventListener('click', () => {
     offsetAllKeyframes(Number(offsetInput.value));
+  });
+  const applyZoom = () => {
+    const z = Math.max(40, Math.min(240, Number(zoom.value) || 100));
+    const dur = Math.max(1, getState().duration);
+    trackInner.style.width = `${Math.max(100, (z / 100) * 100)}%`;
+    trackInner.style.minWidth = `${Math.max(600, dur * z)}px`;
+  };
+  zoom.addEventListener('input', applyZoom);
+  panel.querySelector('[data-fit-range]')?.addEventListener('click', () => {
+    const s = getState();
+    const start = Math.max(0, Math.min(s.rangeStart ?? 0, s.duration));
+    const end = Math.max(start + 0.001, Math.min(s.rangeEnd ?? s.duration, s.duration));
+    const span = Math.max(0.5, end - start);
+    const targetPxPerSec = Math.max(40, Math.min(240, (trackScroll.clientWidth - 20) / span));
+    zoom.value = String(Math.round(targetPxPerSec));
+    applyZoom();
+    trackScroll.scrollLeft = Math.max(0, start * targetPxPerSec - 20);
   });
 
   const onKey = (e: KeyboardEvent) => {
@@ -225,6 +255,24 @@ export function mountTimelineBar(root: HTMLElement) {
     if (!s.keyframes.length) list.textContent = 'none';
   }
 
+  function renderRuler() {
+    const s = getState();
+    const dur = Math.max(1, s.duration);
+    const step = dur > 20 ? 2 : dur > 10 ? 1 : 0.5;
+    ruler.innerHTML = '';
+    for (let t = 0; t <= dur + 0.0001; t += step) {
+      const tick = document.createElement('span');
+      tick.className = 'tl-tick';
+      tick.style.left = `${(Math.min(t, dur) / dur) * 100}%`;
+      tick.textContent = `${t % 1 === 0 ? t.toFixed(0) : t.toFixed(1)}s`;
+      ruler.appendChild(tick);
+    }
+    const start = Math.max(0, Math.min(s.rangeStart ?? 0, dur));
+    const end = Math.max(start, Math.min(s.rangeEnd ?? dur, dur));
+    rangeBg.style.left = `${(start / dur) * 100}%`;
+    rangeBg.style.width = `${((end - start) / dur) * 100}%`;
+  }
+
   const update = () => {
     const s = getState();
     range.max = String(s.duration);
@@ -240,6 +288,8 @@ export function mountTimelineBar(root: HTMLElement) {
     status.textContent = s.playing ? 'Playing' : 'Paused';
     const currentKf = s.keyframes.find((k) => Math.abs(k.time - s.currentTime) < 0.01);
     if (document.activeElement !== kfTimeInput) kfTimeInput.value = (currentKf?.time ?? s.currentTime).toFixed(2);
+    applyZoom();
+    renderRuler();
     renderMarkers();
   };
   (update as any).dispose = () => {

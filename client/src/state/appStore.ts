@@ -1103,20 +1103,39 @@ export function autoGenerateLipSyncFromCues() {
     if ('ltnrdszcxkg'.includes(ch)) return 'l';
     return 'rest';
   };
+  const isVowel = (ch: string) => 'aeiouy'.includes(ch);
   const out: LipSyncCue[] = [];
   for (const cue of cues) {
-    const text = (cue.text || '').toLowerCase().replace(/[^a-z\s]/g, '');
-    const chars = text.replace(/\s+/g,' ').trim().split('');
+    const words = (cue.text || '').toLowerCase().replace(/[^a-z\s']/g, '').trim().split(/\s+/).filter(Boolean);
     const duration = Math.max(0.2, (cue.end - cue.start));
-    const step = duration / Math.max(1, chars.length);
-    chars.forEach((ch, i) => {
-      const viseme = mapChar(ch);
-      if (viseme === 'rest' || ch === ' ') return;
-      out.push({ id: crypto.randomUUID(), time: +(cue.start + i * step).toFixed(3), viseme, intensity: 0.8, hold: Math.max(0.06, step * 0.9) });
+    if (!words.length) continue;
+    // Weight by word length for more natural pacing.
+    const weights = words.map((w) => Math.max(1, w.replace(/[^a-z]/g, '').length));
+    const total = weights.reduce((a,b)=>a+b,0) || 1;
+    let cursor = cue.start;
+    words.forEach((word, wi) => {
+      const letters = word.replace(/[^a-z]/g, '').split('');
+      const wordDur = duration * (weights[wi] / total);
+      const step = wordDur / Math.max(1, letters.length);
+      letters.forEach((ch, i) => {
+        const viseme = mapChar(ch);
+        const t = cursor + i * step;
+        if (viseme === 'rest') return;
+        // Emphasize vowels and word starts slightly.
+        const intensity = Math.min(1, (isVowel(ch) ? 0.9 : 0.65) + (i === 0 ? 0.08 : 0));
+        const hold = Math.max(0.06, step * (isVowel(ch) ? 0.95 : 0.75));
+        out.push({ id: crypto.randomUUID(), time: +t.toFixed(3), viseme, intensity: +intensity.toFixed(2), hold: +hold.toFixed(3) });
+      });
+      cursor += wordDur;
+      // small rest between words (only if there is space)
+      if (wi < words.length - 1) {
+        const restT = Math.min(cue.end - 0.04, cursor - Math.min(0.04, step * 0.3));
+        out.push({ id: crypto.randomUUID(), time: +Math.max(cue.start, restT).toFixed(3), viseme: 'rest', intensity: 0, hold: 0.05 });
+      }
     });
   }
   pushHistory();
-  setState({ story: { ...state.story, lipsync: out }, dirty: true });
+  setState({ story: { ...state.story, lipsync: out.sort((a,b)=>a.time-b.time) }, dirty: true });
   return out.length;
 }
 

@@ -831,10 +831,12 @@ export async function mountStudio(root: HTMLElement) {
           <button class="ghost small" data-action="reset-layout" title="Reset panel layout">Reset Layout (Focus)</button>
           <button class="ghost small" data-action="layout-animate" title="Animation workspace layout">Layout: Animate</button>
           <button class="ghost small" data-action="layout-scene" title="Scene/world workspace layout">Layout: Scene</button>
+          <button class="ghost small" data-action="toggle-safe-frames" title="Show/hide safe frame overlay (export aspect guides)">Safe Frames</button>
           <button class="ghost small" data-action="toggle-scene" title="Scene panel (environment, terrain, water, props, constraints)">Scene</button>
           <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hierarchy</button>
           <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Inspector</button>
           <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Timeline</button>
+          <button class="ghost small" data-action="toggle-graph" title="Graph/curve editor panel">Graph</button>
           <button class="ghost small" data-action="toggle-nla" title="NLA editor">NLA</button>
           <button class="ghost small" data-action="toggle-physics" title="Physics">Physics</button>
           <button class="ghost small" data-action="toggle-plugins" title="Plugins">Plugins</button>
@@ -1375,7 +1377,7 @@ export async function mountStudio(root: HTMLElement) {
     const s = getState();
     if (timelinePanel) timelinePanel.style.display = s.timelineVisible ? '' : 'none';
     const graphPanel = overlay.querySelector<HTMLElement>('.graph-panel');
-    if (graphPanel) graphPanel.style.display = s.timelineVisible ? '' : 'none';
+    if (graphPanel && graphPanel.dataset.userToggled !== '1') graphPanel.style.display = 'none';
     if (inspectorPanel) inspectorPanel.style.display = s.inspectorVisible ? '' : 'none';
     if (hierarchyPanel) hierarchyPanel.style.display = s.hierarchyVisible ? '' : 'none';
     if (scenePanel) scenePanel.style.display = s.scenePanelVisible ? '' : 'none';
@@ -1397,6 +1399,7 @@ export async function mountStudio(root: HTMLElement) {
     setActive('toggle-hierarchy', !!s.hierarchyVisible);
     setActive('toggle-inspector', !!s.inspectorVisible);
     setActive('toggle-timeline', !!s.timelineVisible);
+    setActive('toggle-graph', overlay.querySelector<HTMLElement>('.graph-panel')?.style.display !== 'none');
     setActive('toggle-nla', !!s.nlaPanelVisible);
     setActive('toggle-physics', !!s.physicsPanelVisible);
     setActive('toggle-plugins', !!s.pluginPanelVisible);
@@ -1406,6 +1409,7 @@ export async function mountStudio(root: HTMLElement) {
     setActive('toggle-cam', overlay.querySelector<HTMLElement>('.camera-timeline-panel')?.style.display !== 'none');
     setActive('toggle-story', overlay.querySelector<HTMLElement>('.story-panel')?.style.display !== 'none');
     setActive('toggle-morph', overlay.querySelector<HTMLElement>('.morph-panel')?.style.display !== 'none');
+    setActive('toggle-safe-frames', !!s.settings.safeFramesEnabled);
     setActive('tool-paint', s.tool === 'paint');
     setActive('tool-translate', s.tool === 'translate');
     setActive('tool-rotate', s.tool === 'rotate');
@@ -2164,6 +2168,14 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="toggle-hierarchy"]')?.addEventListener('click', () => setState({ hierarchyVisible: !getState().hierarchyVisible }));
   topbar.querySelector('[data-action="toggle-inspector"]')?.addEventListener('click', () => setState({ inspectorVisible: !getState().inspectorVisible }));
   topbar.querySelector('[data-action="toggle-timeline"]')?.addEventListener('click', () => setState({ timelineVisible: !getState().timelineVisible }));
+  topbar.querySelector('[data-action="toggle-graph"]')?.addEventListener('click', () => {
+    const el = overlay.querySelector<HTMLElement>('.graph-panel');
+    if (!el) return;
+    el.dataset.userToggled = '1';
+    const show = el.style.display === 'none';
+    el.style.display = show ? '' : 'none';
+    if (show) Object.assign(el.style, { top:'68px', right:'350px', left:'auto', bottom:'auto' });
+  });
   topbar.querySelector('[data-action="toggle-nla"]')?.addEventListener('click', () => setState({ nlaPanelVisible: !getState().nlaPanelVisible }));
   topbar.querySelector('[data-action="toggle-physics"]')?.addEventListener('click', () => setState({ physicsPanelVisible: !getState().physicsPanelVisible }));
   topbar.querySelector('[data-action="toggle-plugins"]')?.addEventListener('click', () => setState({ pluginPanelVisible: !getState().pluginPanelVisible }));
@@ -2245,6 +2257,12 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="layout-animate"]')?.addEventListener('click', () => applyLayout('animate'));
   topbar.querySelector('[data-action="layout-scene"]')?.addEventListener('click', () => applyLayout('scene'));
   topbar.querySelector('[data-action="reset-layout"]')?.addEventListener('click', () => applyLayout('focus'));
+  topbar.querySelector('[data-action="toggle-safe-frames"]')?.addEventListener('click', () => {
+    const on = !getState().settings.safeFramesEnabled;
+    setState({ settings: { ...getState().settings, safeFramesEnabled: on }, dirty: true });
+    syncGuides();
+    toast(on ? 'Safe frames on' : 'Safe frames off');
+  });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
     toast('Camera keyframe added');
