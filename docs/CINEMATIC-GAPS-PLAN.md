@@ -19,6 +19,7 @@ Implemented in the web studio so far:
 - Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
 - IndexedDB blob asset store for GLB/HDRI/audio/LUT/material textures (asset refs in local state/drafts, inlined on JSON export/server save for portability) + IndexedDB draft storage with localStorage fallback/migration.
+- PNG sequence ZIP packaging moved to a Web Worker with progress toasts; GLB import shows load progress.
 - Terrain heightmap mesh with raise/lower/smooth + grass/dirt/rock vertex painting, configurable W/D/resolution/height, flatten, and figure snapping to terrain.
 - Instanced foliage (grass/trees/rocks) with seeded placement over terrain, quality-scaled density, and per-instance color variation.
 - Low/Medium/High presets (pixel ratio/shadow/post/foliage gating) plus adaptive FPS guard that lowers render scale and disables heavy FX when needed.
@@ -27,7 +28,7 @@ Implemented in the web studio so far:
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 - Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave controls.
 
-Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, true LOD/billboards, worker decode/progress offloading, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, true LOD/billboards, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -82,7 +83,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [x] Quality presets: Low/Medium/High (pixel ratio cap, shadows on/off/res, post FX, foliage density).
 - [x] Dynamic performance guard: FPS monitor, auto-lower pixel ratio / disable heavy FX.
 - [ ] On-demand rendering when scene idle (no continuous render if nothing changes).
-- [ ] Worker/off-main-thread: asset decode/parse where possible; move heavy non-render computations to workers.
+- [x] Worker/off-main-thread: ZIP packaging in worker + import progress feedback (full GLTF decode worker still future).
 - [x] Disposal audit: dispose GPU textures/materials/geometries on replace/unmount (ongoing verification).
 - [x] Cap physics/paint cost: fixed timestep budget (brush spatial index still future).
 

@@ -42,7 +42,7 @@ import { requireSessionOrRedirect } from '../../utils/authGuard';
 import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
 import { exportCanvasPng, exportSceneGltf, recordCanvasWebm } from '../../utils/exporters';
-import { buildZip } from '../../utils/zip';
+import { buildZipAsync } from '../../utils/zip';
 import { ASSET_LIMITS, checkAssetSize } from '../../utils/assetLimits';
 import { inlineAssetValue, putAssetFile, resolveAssetUrl } from '../../utils/assetStore';
 import {
@@ -304,7 +304,12 @@ export async function mountStudio(root: HTMLElement) {
           modelMixers.set(prop.id, mixer);
           (group.userData as any).animationClips = gltf.animations.map((c) => c.name || 'clip');
         }
-      }, undefined, () => {
+      }, (evt) => {
+        if (evt?.total) {
+          const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+          if (pct === 100 || pct % 25 === 0) toast(`Loading model ${prop.name}: ${pct}%`, 'info', 900);
+        }
+      }, () => {
         // fallback marker
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5), new THREE.MeshStandardMaterial({color:'#ff6666'}));
         group.add(mesh);
@@ -1732,7 +1737,10 @@ export async function mountStudio(root: HTMLElement) {
       }
       if (i % 10 === 0) toast(`Rendering frames ${i + 1}/${frames}...`);
     }
-    const zip = buildZip(entries);
+    toast('Packaging ZIP in background worker...');
+    const zip = await buildZipAsync(entries, (value, total) => {
+      if (value % 20 === 0 || value === total) toast(`Packaging ZIP ${value}/${total}...`);
+    });
     const url = URL.createObjectURL(zip);
     const a = document.createElement('a');
     a.href = url; a.download = `${safeName(getState().projectTitle)}_sequence.zip`; a.click();
