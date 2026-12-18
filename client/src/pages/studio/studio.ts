@@ -41,7 +41,7 @@ import { mountMorphPanel } from '../../components/morphPanel';
 import { requireSessionOrRedirect } from '../../utils/authGuard';
 import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
-import { exportCanvasPng, exportSceneGltf, recordCanvasWebm } from '../../utils/exporters';
+import { exportCanvasPng, exportSceneGltf, recordCanvasVideo } from '../../utils/exporters';
 import { buildZipAsync } from '../../utils/zip';
 import { ASSET_LIMITS, checkAssetSize } from '../../utils/assetLimits';
 import { inlineAssetValue, putAssetFile, resolveAssetUrl } from '../../utils/assetStore';
@@ -710,7 +710,7 @@ export async function mountStudio(root: HTMLElement) {
         <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
         <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
         <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
-        <button class="ghost small" data-action="export-webm" title="Export WebM">WebM</button>
+        <button class="ghost small" data-action="export-webm" title="Export video (MP4 when supported, else WebM)">Video</button>
         <label class="btn ghost small file-btn" title="Import GLB as prop">Import<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
         <label class="btn ghost small file-btn" title="Import audio track">Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
       </div>
@@ -1885,7 +1885,12 @@ export async function mountStudio(root: HTMLElement) {
     exporting = true;
     const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
-    try { toast('Recording WebM...'); const s = getState(); await recordCanvasWebm(ctx.renderer.domElement, Math.max(1000, s.duration * 1000), s.settings.fps || 30); toast('WebM exported'); }
+    try {
+      toast('Recording video...');
+      const s = getState();
+      const res = await recordCanvasVideo(ctx.renderer.domElement, Math.max(1000, s.duration * 1000), s.settings.fps || 30, audioEl, safeName(s.projectTitle));
+      toast(`Video exported (${res.ext.toUpperCase()})`);
+    }
     catch (e) { toast((e as Error).message, 'error'); }
     finally { endExportRender(); exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
   });

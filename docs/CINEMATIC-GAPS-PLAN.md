@@ -16,7 +16,7 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 Implemented in the web studio so far:
 - HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, DOF (`BokehPass`), and color grade/vignette/LUT (`ShaderPass`) with quality/perf gating.
 - Camera keyframes/target/FOV sampling with roll/shake, named shots with notes, camera timeline panel, editable graph keys with bezier handles.
-- Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
+- Audio import + playback/scrub sync, PNG snapshot/GLB/video export (MP4 when browser-supported, else WebM; best-effort audio capture), deterministic PNG-sequence ZIP export, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
 - IndexedDB blob asset store for GLB/HDRI/audio/LUT/material textures (asset refs in local state/drafts, inlined on JSON export/server save for portability) + IndexedDB draft storage with localStorage fallback/migration.
 - PNG sequence ZIP packaging moved to a Web Worker with progress toasts; GLB import shows load progress.
@@ -63,7 +63,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [x] Editable curves/dopesheet: key edit and tangent handles for bezier (channel mute/lock still future).
 - [x] Audio: import audio track and scrub/play sync (waveform/export mux still future).
 - [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS, with render-aspect guide and export resolution presets.
-- [ ] Video export upgrade: WebM robust path + optional MP4 via browser encoder when available; progress/cancel.
+- [x] Video export upgrade (pragmatic): MP4 when browser/MediaRecorder supports it, else WebM; best-effort audio track capture; progress/cancel still future.
 - [ ] Render passes/output: beauty pass baseline, optional alpha/background override, filename/template.
 - [x] Story metadata: scene notes, shot notes, markers/subtitle cues.
 
