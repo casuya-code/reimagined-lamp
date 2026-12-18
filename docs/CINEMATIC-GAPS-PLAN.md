@@ -14,7 +14,7 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 
 ## Implementation status (2026-12-18)
 Implemented in the web studio so far:
-- HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, and DOF (`BokehPass`) with quality/perf gating.
+- HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, DOF (`BokehPass`), and color grade/vignette/LUT (`ShaderPass`) with quality/perf gating.
 - Camera keyframes/target/FOV sampling with roll/shake, named shots with notes, camera timeline panel, editable graph keys with bezier handles.
 - Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
@@ -24,7 +24,7 @@ Implemented in the web studio so far:
 - Shadow map size/bias controls, fog mode/density controls, render-aspect and title/action safe-frame guides, and expanded Scene panel controls for all new systems.
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 
-Still intentionally external or future work: full IK/FK + constraints, morph/facial controls, water reflections, true LOD/billboards, IndexedDB blob asset store, worker decoding, frame-accurate MP4 mux, and advanced grading/LUT.
+Still intentionally external or future work: full IK/FK + constraints, morph/facial controls, water reflections/refraction, true LOD/billboards, IndexedDB blob asset store, worker decoding, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -45,7 +45,7 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 - [x] Terrain system: heightmap/mesh terrain, painting/scatter placement hooks.
 - [ ] Water: shader-based water plane (normals/reflection/refraction), shoreline params (not just decorative ribbons).
 - [x] Foliage/props scattering with **InstancedMesh** (grass/trees/rocks), per-instance transforms/colors.
-- [x] Post-processing stack (`EffectComposer`/equivalent): bloom, tone mapping control, optional DOF (LUT/vignette/AA still future).
+- [x] Post-processing stack (`EffectComposer`): bloom, tone mapping/exposure, DOF, color grade/vignette, 1D/3D LUT image support (AA still future).
 - [x] Shadow quality controls: resolution, bias (cascade/directional tuning still future).
 - [ ] Volumetrics-lite: god-ray/fake volumetric sprite/shader options (performance-tiered).
 - [x] Asset loaders: Draco + KTX2/Basis texture support, error handling (progress/cancel still future).
@@ -93,7 +93,7 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 - [ ] UX/data safety: project schema versioning/migrations for new features.
 
 ### Phase 2 — Cinematic look & animation usability
-- [x] HDRI + fog + tone mapping/exposure + bloom/DOF (tiered; advanced grading/LUT future).
+- [x] HDRI + fog + tone mapping/exposure + bloom/DOF + grade/vignette/LUT (tiered).
 - [x] Editable graph/dopesheet (bezier tangents, key edit).
 - [ ] Better rig controls: constraint-lite + improved IK.
 - [ ] Instanced foliage/scatter tool + terrain/water shader blocks.

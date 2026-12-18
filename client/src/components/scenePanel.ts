@@ -60,6 +60,35 @@ export function mountScenePanel(root: HTMLElement) {
       <div class="axis-grid" style="margin-bottom:8px;">
         <label>DOF focus/blur</label><input type="number" min="0.1" max="100" step="0.1" data-dof-focus /><input type="number" min="0" max="0.02" step="0.0005" data-dof-blur />
       </div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:6px;">Color Grade / LUT / Vignette</div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grade-enabled /> Enable color grade</label>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Bright / Contrast</label>
+        <input type="range" min="-0.3" max="0.3" step="0.01" data-grade="brightness" /><input type="number" min="-0.3" max="0.3" step="0.01" data-grade-n="brightness" />
+        <input type="range" min="0.3" max="2" step="0.01" data-grade="contrast" /><input type="number" min="0.3" max="2" step="0.01" data-grade-n="contrast" />
+      </div>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Sat / Temp</label>
+        <input type="range" min="0" max="2" step="0.01" data-grade="saturation" /><input type="number" min="0" max="2" step="0.01" data-grade-n="saturation" />
+        <input type="range" min="0.5" max="1.5" step="0.01" data-grade="temperature" /><input type="number" min="0.5" max="1.5" step="0.01" data-grade-n="temperature" />
+      </div>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Tint / Vignette</label>
+        <input type="range" min="0.5" max="1.5" step="0.01" data-grade="tint" /><input type="number" min="0.5" max="1.5" step="0.01" data-grade-n="tint" />
+        <input type="range" min="0" max="1" step="0.01" data-grade="vignette" /><input type="number" min="0" max="1" step="0.01" data-grade-n="vignette" />
+      </div>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Vignette soft</label>
+        <input type="range" min="0.05" max="0.5" step="0.01" data-grade="vignetteSoftness" /><input type="number" min="0.05" max="0.5" step="0.01" data-grade-n="vignetteSoftness" />
+      </div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grade-lut-enabled /> Apply LUT image</label>
+      <div class="controls wrap" style="margin-bottom:6px;">
+        <label class="btn ghost small file-btn">Load LUT<input type="file" accept="image/*" data-grade-lut-file hidden /></label>
+        <button class="ghost small" data-grade-lut-clear>Clear LUT</button>
+      </div>
+      <div class="field"><label>LUT URL (1D strip or 3D cube strip)</label><input type="text" data-grade-lut-url placeholder="https://.../lut.png" /></div>
+      <div class="muted small" style="margin:6px 0 8px;">LUT: 1D = 256x1 image; 3D = cube-strip (e.g. 32 slices of 32x32).</div>
       <div class="muted small" style="margin:8px 0 6px;">HDRI Environment</div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-hdri-enabled /> Enable HDRI</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-hdri-bg /> HDRI as background</label>
@@ -207,6 +236,40 @@ export function mountScenePanel(root: HTMLElement) {
   dof.addEventListener('change', () => updateSettings({ post: { ...getState().settings.post, dofEnabled: dof.checked } }));
   dofFocus.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, dofFocus: Number(dofFocus.value) } }));
   dofBlur.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, dofMaxBlur: Number(dofBlur.value) } }));
+
+  const gradeEnabled = panel.querySelector<HTMLInputElement>('[data-grade-enabled]')!;
+  gradeEnabled.addEventListener('change', () => updateSettings({ grade: { ...getState().settings.grade, enabled: gradeEnabled.checked } }));
+  type GradeKey = 'brightness'|'contrast'|'saturation'|'temperature'|'tint'|'vignette'|'vignetteSoftness';
+  panel.querySelectorAll<HTMLInputElement>('[data-grade]').forEach((range) => {
+    const key = range.dataset.grade as GradeKey;
+    const num = panel.querySelector<HTMLInputElement>(`[data-grade-n="${key}"]`)!;
+    const apply = (value: number) => {
+      range.value = String(value);
+      num.value = String(value);
+      updateSettings({ grade: { ...getState().settings.grade, [key]: value } as any });
+    };
+    range.addEventListener('input', () => apply(Number(range.value)));
+    num.addEventListener('input', () => apply(Number(num.value)));
+  });
+  const gradeLutEnabled = panel.querySelector<HTMLInputElement>('[data-grade-lut-enabled]')!;
+  gradeLutEnabled.addEventListener('change', () => updateSettings({ grade: { ...getState().settings.grade, lutEnabled: gradeLutEnabled.checked } }));
+  panel.querySelector<HTMLInputElement>('[data-grade-lut-file]')?.addEventListener('change', async (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    if (!checkAssetSize(file, ASSET_LIMITS.texture, 'LUT image')) { (e.target as HTMLInputElement).value = ''; return; }
+    const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(new Error('read failed')); r.readAsDataURL(file); });
+    updateSettings({ grade: { ...getState().settings.grade, lutEnabled: true, lutDataUrl: dataUrl } });
+    (e.target as HTMLInputElement).value = '';
+  });
+  const gradeLutUrl = panel.querySelector<HTMLInputElement>('[data-grade-lut-url]')!;
+  gradeLutUrl.addEventListener('change', () => {
+    const v = gradeLutUrl.value.trim();
+    updateSettings({ grade: { ...getState().settings.grade, lutEnabled: !!v, lutDataUrl: v || undefined } });
+  });
+  panel.querySelector('[data-grade-lut-clear]')?.addEventListener('click', () => {
+    updateSettings({ grade: { ...getState().settings.grade, lutEnabled: false, lutDataUrl: undefined } });
+  });
+
   const quality = panel.querySelector<HTMLSelectElement>('[data-quality]')!;
   quality.addEventListener('change', () => updateSettings({ quality: quality.value as any }));
   const adaptiveQuality = panel.querySelector<HTMLInputElement>('[data-adaptive-quality]')!;
@@ -404,6 +467,17 @@ export function mountScenePanel(root: HTMLElement) {
     dof.checked = !!st.post?.dofEnabled;
     if (document.activeElement !== dofFocus) dofFocus.value = String(st.post?.dofFocus ?? 8);
     if (document.activeElement !== dofBlur) dofBlur.value = String(st.post?.dofMaxBlur ?? 0.0035);
+    const grade = st.grade;
+    gradeEnabled.checked = !!grade?.enabled;
+    gradeLutEnabled.checked = !!grade?.lutEnabled;
+    (['brightness','contrast','saturation','temperature','tint','vignette','vignetteSoftness'] as GradeKey[]).forEach((key) => {
+      const range = panel.querySelector<HTMLInputElement>(`[data-grade="${key}"]`)!;
+      const num = panel.querySelector<HTMLInputElement>(`[data-grade-n="${key}"]`)!;
+      const value = String((grade as any)?.[key] ?? (key === 'contrast' || key === 'saturation' || key === 'temperature' || key === 'tint' ? 1 : key === 'vignetteSoftness' ? 0.35 : 0));
+      if (document.activeElement !== range) range.value = value;
+      if (document.activeElement !== num) num.value = value;
+    });
+    if (document.activeElement !== gradeLutUrl) gradeLutUrl.value = (grade?.lutDataUrl && !grade.lutDataUrl.startsWith('data:')) ? grade.lutDataUrl : '';
     hdriEnabled.checked = !!st.environment?.hdriEnabled;
     hdriBg.checked = !!st.environment?.hdriAsBackground;
     if (document.activeElement !== hdriIntensity) hdriIntensity.value = String(st.environment?.hdriIntensity ?? 1);

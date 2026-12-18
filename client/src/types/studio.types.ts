@@ -226,6 +226,33 @@ export interface EnvironmentSettings {
   hdriIntensity: number;
 }
 
+export interface GradeSettings {
+  enabled: boolean;
+  brightness: number; // additive, -1..1
+  contrast: number; // multiplier around mid grey
+  saturation: number; // 0..2
+  temperature: number; // red/blue multiplier, 0.5..1.5
+  tint: number; // green multiplier, 0.5..1.5
+  vignette: number; // 0..1
+  vignetteSoftness: number; // 0..0.5
+  lutEnabled: boolean;
+  lutDataUrl?: string; // embedded image data URL or external LUT image URL
+}
+
+export function defaultGrade(): GradeSettings {
+  return {
+    enabled: false,
+    brightness: 0,
+    contrast: 1,
+    saturation: 1,
+    temperature: 1,
+    tint: 1,
+    vignette: 0,
+    vignetteSoftness: 0.35,
+    lutEnabled: false,
+  };
+}
+
 export interface TerrainSettings {
   enabled: boolean;
   width: number;
@@ -325,6 +352,7 @@ export interface SceneSettings {
   quality: QualityPreset;
   fog: FogSettings;
   post: PostSettings;
+  grade: GradeSettings;
   environment: EnvironmentSettings;
 }
 
@@ -452,6 +480,7 @@ export function defaultSettings(): SceneSettings {
     quality: 'high',
     fog: { enabled: false, color: '#0b0d12', near: 8, far: 35, mode: 'linear', density: 0.02 },
     post: { bloomEnabled: false, bloomStrength: 0.35, bloomRadius: 0.4, bloomThreshold: 0.85, dofEnabled: false, dofFocus: 8, dofAperture: 0.00008, dofMaxBlur: 0.0035 },
+    grade: defaultGrade(),
     environment: { hdriEnabled: false, hdriAsBackground: true, hdriIntensity: 1 },
   };
 }

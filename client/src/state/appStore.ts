@@ -1,5 +1,5 @@
 import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue } from '../types/studio.types';
-import { defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
+import { defaultGrade, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -873,6 +873,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       lights: { ...defaultSettings().lights, ...(data.settings.lights || {}) },
       fog: { ...defaultSettings().fog, ...((data.settings as any).fog || {}) },
       post: { ...defaultSettings().post, ...((data.settings as any).post || {}) },
+      grade: { ...defaultGrade(), ...((data.settings as any).grade || {}) },
       environment: { ...defaultSettings().environment, ...((data.settings as any).environment || {}) },
       shadowMapSize: (data.settings as any).shadowMapSize ?? defaultSettings().shadowMapSize,
       shadowBias: (data.settings as any).shadowBias ?? defaultSettings().shadowBias,

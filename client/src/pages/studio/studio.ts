@@ -9,6 +9,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { setupRenderer } from '../../scene3d/rendererSetup';
 import { setupCameraRig } from '../../scene3d/cameraRig';
 import { setupLighting } from '../../scene3d/lightingRig';
@@ -86,6 +87,85 @@ import { PaintSystem } from '../../scene3d/paintSystem';
 import { makePanelDraggable } from '../../interactions/panelDragger';
 import { buildSkinnedFigure, applySkinWeights, autoAssignWeights, applyWeightHeatmap, clearWeightHeatmap } from '../../scene3d/skinnedFigure';
 
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    brightness: { value: 0 },
+    contrast: { value: 1 },
+    saturation: { value: 1 },
+    temperature: { value: 1 },
+    tint: { value: 1 },
+    vignette: { value: 0 },
+    vignetteSoftness: { value: 0.35 },
+    lutTex: { value: null },
+    lutEnabled: { value: 0 },
+    lutKind: { value: 0 },
+    lutSize: { value: 16 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform sampler2D lutTex;
+    uniform float brightness;
+    uniform float contrast;
+    uniform float saturation;
+    uniform float temperature;
+    uniform float tint;
+    uniform float vignette;
+    uniform float vignetteSoftness;
+    uniform float lutEnabled;
+    uniform float lutKind;
+    uniform float lutSize;
+    varying vec2 vUv;
+
+    vec3 apply1dLut(vec3 c) {
+      return vec3(
+        texture2D(lutTex, vec2(c.r, 0.5)).r,
+        texture2D(lutTex, vec2(c.g, 0.5)).g,
+        texture2D(lutTex, vec2(c.b, 0.5)).b
+      );
+    }
+
+    vec3 apply3dLut(vec3 c, float n) {
+      c = clamp(c, 0.0, 1.0) * (n - 1.0);
+      float b = floor(c.z);
+      float f = c.z - b;
+      float w = n * n;
+      float rr = c.x + 0.5;
+      float gg = c.y + 0.5;
+      vec3 c0 = texture2D(lutTex, vec2((b * n + rr) / w, gg / n)).rgb;
+      float b1 = min(b + 1.0, n - 1.0);
+      vec3 c1 = texture2D(lutTex, vec2((b1 * n + rr) / w, gg / n)).rgb;
+      return mix(c0, c1, f);
+    }
+
+    void main() {
+      vec4 src = texture2D(tDiffuse, vUv);
+      vec3 c = src.rgb;
+      c = (c - 0.5) * contrast + 0.5 + brightness;
+      float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(luma), c, saturation);
+      c.r *= temperature;
+      c.g *= tint;
+      c.b /= max(0.05, temperature);
+      c = clamp(c, 0.0, 1.0);
+      if (lutEnabled > 0.5) {
+        if (lutKind > 1.5) c = apply1dLut(c);
+        else if (lutKind > 0.5) c = apply3dLut(c, lutSize);
+      }
+      float d = distance(vUv, vec2(0.5));
+      float edge = max(0.08, 0.72 - vignetteSoftness);
+      float v = 1.0 - smoothstep(edge, 0.72, d);
+      c *= mix(1.0, v, vignette);
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), src.a);
+    }`,
+};
+
 export async function mountStudio(root: HTMLElement) {
   const currentUser = await requireSessionOrRedirect();
   if (!currentUser) return;
@@ -102,6 +182,7 @@ export async function mountStudio(root: HTMLElement) {
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
   let bokehPass: BokehPass | null = null;
+  let gradePass: ShaderPass | null = null;
   const canCompose = !ctx.isWebGPU;
   if (canCompose) {
     try {
@@ -113,10 +194,14 @@ export async function mountStudio(root: HTMLElement) {
       bokehPass = new BokehPass(ctx.scene, ctx.camera, { focus: 8, aperture: 0.00008, maxblur: 0.0035 });
       bokehPass.enabled = !!getState().settings.post.dofEnabled;
       composer.addPass(bokehPass);
+      gradePass = new ShaderPass(GradeShader);
+      gradePass.enabled = !!getState().settings.grade?.enabled;
+      composer.addPass(gradePass);
     } catch {
       composer = null;
       bloomPass = null;
       bokehPass = null;
+      gradePass = null;
     }
   }
   const syncComposerSize = () => {
@@ -607,7 +692,7 @@ export async function mountStudio(root: HTMLElement) {
         <li><b>Mat</b>: PBR maps, UV transform, presets.</li>
         <li><b>CamTL</b>: camera keys, shots, roll/shake.</li>
         <li><b>Story</b>: scene/shot notes, beat markers, subtitle cues.</li>
-        <li><b>Scene</b>: render aspect and title/action safe frames.</li>
+        <li><b>Scene</b>: render aspect, safe frames, color grade/LUT/vignette.</li>
         <li><b>Plug/Collab</b>: plugins and live scene sync.</li>
         <li><b>Shortcuts</b>: Ctrl+Z/Y undo/redo, Space play (timeline).</li>
       </ul>
@@ -808,6 +893,79 @@ export async function mountStudio(root: HTMLElement) {
     }
   }
 
+  const lutLoader = new THREE.TextureLoader();
+  let lutTex: THREE.Texture | null = null;
+  let lutSrc = '';
+  let lutLoading = false;
+  let lutKind = 0; // 1 = 1D strip, 2 = 3D cube strip
+  let lutSize = 16;
+  function applyGradeUniforms(s = getState().settings) {
+    if (!gradePass) return;
+    const g = s.grade;
+    const u = gradePass.uniforms;
+    u.brightness.value = g?.brightness ?? 0;
+    u.contrast.value = g?.contrast ?? 1;
+    u.saturation.value = g?.saturation ?? 1;
+    u.temperature.value = g?.temperature ?? 1;
+    u.tint.value = g?.tint ?? 1;
+    u.vignette.value = g?.vignette ?? 0;
+    u.vignetteSoftness.value = g?.vignetteSoftness ?? 0.35;
+    u.lutEnabled.value = g?.lutEnabled && lutTex ? 1 : 0;
+    u.lutKind.value = lutKind;
+    u.lutSize.value = lutSize;
+    u.lutTex.value = lutTex;
+  }
+  async function syncGrade(s = getState().settings) {
+    const g = s.grade;
+    const src = g?.lutEnabled && g.lutDataUrl ? g.lutDataUrl : '';
+    if (src === lutSrc) { applyGradeUniforms(s); return; }
+    lutSrc = src;
+    if (!src) {
+      if (lutTex) lutTex.dispose();
+      lutTex = null;
+      lutKind = 0;
+      applyGradeUniforms(s);
+      return;
+    }
+    if (lutLoading) return;
+    lutLoading = true;
+    try {
+      const tex = await lutLoader.loadAsync(src);
+      tex.minFilter = THREE.LinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.flipY = false;
+      tex.needsUpdate = true;
+      const image = tex.image as { width?: number; height?: number } | undefined;
+      const w = image?.width || 0;
+      const h = image?.height || 0;
+      let kind = 0;
+      let size = 16;
+      if (h <= 2 && w > 1) kind = 1;
+      else if (h >= 2 && w >= h * h) { kind = 2; size = h; }
+      if (!kind) {
+        toast('LUT image must be a 1D strip (Nx1) or 3D cube strip (N²xN).', 'error');
+        tex.dispose();
+        lutKind = 0;
+      } else {
+        if (lutTex) lutTex.dispose();
+        lutTex = tex;
+        lutKind = kind;
+        lutSize = size;
+      }
+      applyGradeUniforms();
+    } catch (err) {
+      console.warn('LUT load failed', err);
+      toast('LUT load failed (use a PNG/JPEG strip image).', 'error');
+      lutKind = 0;
+      applyGradeUniforms();
+    } finally {
+      lutLoading = false;
+    }
+  }
+
   let adaptiveScale = 1;
   let perfFrames = 0;
   let perfElapsed = 0;
@@ -884,6 +1042,7 @@ export async function mountStudio(root: HTMLElement) {
     ctx.renderer.toneMappingExposure = s.exposure ?? 1;
     ctx.scene.environmentIntensity = s.environment?.hdriIntensity ?? 1;
     void syncHdri(s);
+    void syncGrade(s);
     // fog
     if (s.fog?.enabled) {
       if (s.fog.mode === 'exp2') ctx.scene.fog = new THREE.FogExp2(s.fog.color || s.background, s.fog.density ?? 0.02);
@@ -900,20 +1059,22 @@ export async function mountStudio(root: HTMLElement) {
     ctx.renderer.shadowMap.enabled = shadowsOn;
     lighting.applyShadows(shadowsOn, q === 'high' ? (s.shadowMapSize ?? 2048) : q === 'medium' ? Math.min(1024, s.shadowMapSize ?? 1024) : 512, s.shadowBias ?? -0.0005);
     // post
-    const postOn = !!(s.post?.bloomEnabled || s.post?.dofEnabled) && q !== 'low' && !exporting && !perfFxDisabled();
+    const postFxAllowed = q !== 'low' && !perfFxDisabled();
     if (bloomPass) {
-      bloomPass.enabled = !!s.post?.bloomEnabled && q !== 'low' && !exporting && !perfFxDisabled();
+      bloomPass.enabled = !!s.post?.bloomEnabled && postFxAllowed && !exporting;
       bloomPass.strength = s.post?.bloomStrength ?? 0.35;
       bloomPass.radius = s.post?.bloomRadius ?? 0.4;
       bloomPass.threshold = s.post?.bloomThreshold ?? 0.85;
     }
     if (bokehPass) {
-      bokehPass.enabled = !!s.post?.dofEnabled && q !== 'low' && !exporting && !perfFxDisabled();
+      bokehPass.enabled = !!s.post?.dofEnabled && postFxAllowed && !exporting;
       const u = (bokehPass as any).uniforms;
       if (u?.focus) u.focus.value = s.post?.dofFocus ?? 8;
       if (u?.aperture) u.aperture.value = s.post?.dofAperture ?? 0.00008;
       if (u?.maxblur) u.maxblur.value = s.post?.dofMaxBlur ?? 0.0035;
     }
+    if (gradePass) gradePass.enabled = !!s.grade?.enabled && postFxAllowed;
+    applyGradeUniforms(s);
   }
 
   function syncPanels() {
@@ -1254,8 +1415,16 @@ export async function mountStudio(root: HTMLElement) {
   (window as any).__studioSampleCameraAt = sampleCameraAt;
 
   const renderFrame = () => {
-    const post = getState().settings.post;
-    const postOn = !!(post?.bloomEnabled || post?.dofEnabled) && getState().settings.quality !== 'low' && !exporting && !perfFxDisabled() && composer;
+    const settings = getState().settings;
+    const post = settings.post;
+    const grade = settings.grade;
+    const postFxAllowed = settings.quality !== 'low' && !perfFxDisabled();
+    if (composer) {
+      if (bloomPass) bloomPass.enabled = !!post?.bloomEnabled && postFxAllowed && !exporting;
+      if (bokehPass) bokehPass.enabled = !!post?.dofEnabled && postFxAllowed && !exporting;
+      if (gradePass) gradePass.enabled = !!grade?.enabled && postFxAllowed;
+    }
+    const postOn = (!!(post?.bloomEnabled || post?.dofEnabled) && !exporting || !!grade?.enabled) && postFxAllowed && !!composer;
     if (postOn) {
       composer!.render();
     } else {
@@ -1768,7 +1937,9 @@ export async function mountStudio(root: HTMLElement) {
     window.removeEventListener('resize', syncComposerSize);
     window.removeEventListener('resize', syncGuides);
     bokehPass?.dispose?.();
+    gradePass?.dispose?.();
     (composer as any)?.dispose?.();
+    if (lutTex) { try { lutTex.dispose(); } catch {} }
     if (hdriTex) { try { hdriTex.dispose(); } catch {} }
     pmrem.dispose();
     draco.dispose();
