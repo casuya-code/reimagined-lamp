@@ -1565,8 +1565,8 @@ export async function mountStudio(root: HTMLElement) {
             if (mat.color) mat.color.multiplyScalar(0.82);
           } else if (wth === 'snow') {
             mat.roughness = Math.min(1, baseR * 0.75);
-            mat.metalness = baseM;
-            if (mat.color) mat.color.multiplyScalar(0.95);
+            mat.metalness = Math.max(0, baseM * 0.5);
+            if (mat.color) mat.color.lerp(new THREE.Color('#eef3ff'), 0.18);
           } else {
             mat.roughness = baseR;
             mat.metalness = baseM;
@@ -1609,6 +1609,16 @@ export async function mountStudio(root: HTMLElement) {
       ctx.scene.background = sky;
     }
     ctx.renderer.toneMappingExposure = (s.exposure ?? 1) * (0.45 + day * 0.7) * (weather === 'rain' ? 0.85 : weather === 'dust' ? 0.9 : 1);
+    // Deterministic lightning flash for rain
+    if (weather === 'rain') {
+      const t = getState().currentTime;
+      const flash = Math.max(0, Math.sin(t * 3.7) * Math.sin(t * 11.3 + 0.4));
+      const strike = flash > 0.97 ? (flash - 0.97) / 0.03 : 0;
+      if (strike > 0) {
+        ctx.renderer.toneMappingExposure *= 1 + strike * 1.8;
+        if ((lighting as any).key) (lighting as any).key.intensity *= 1 + strike * 2.5;
+      }
+    }
     ctx.scene.environmentIntensity = (s.environment?.hdriIntensity ?? 1) * (0.3 + day * 0.9);
     void syncHdri(s);
     void syncGrade(s);
@@ -1618,10 +1628,10 @@ export async function mountStudio(root: HTMLElement) {
       else ctx.scene.fog = new THREE.Fog(s.fog.color || s.background, s.fog.near ?? 8, s.fog.far ?? 35);
     } else if (weather === 'rain') {
       ctx.scene.fog = new THREE.FogExp2('#6a7484', 0.03);
+    } else if (weather === 'snow') {
+      ctx.scene.fog = new THREE.FogExp2('#d7e2ef', 0.018);
     } else if (weather === 'dust') {
       ctx.scene.fog = new THREE.FogExp2('#9a8768', 0.025);
-    } else if (weather === 'snow') {
-      ctx.scene.fog = new THREE.Fog('#d7dde8', 12, 45);
     } else if (weather === 'fog') {
       ctx.scene.fog = new THREE.FogExp2('#9aa6b8', 0.035);
     } else {
@@ -1888,6 +1898,14 @@ export async function mountStudio(root: HTMLElement) {
         const r = 1.5 + (seed % 10) * 0.15;
         obj.position.set(Math.cos(t) * r, obj.position.y, Math.sin(t*1.2) * r);
         obj.rotation.y = -t * 1.2 + Math.PI/2;
+        obj.updateMatrixWorld(true);
+      } else if (a.behavior === 'orbit') {
+        const seed = Number(a.seed ?? 1);
+        const speed = Number(a.speed ?? 1) * 0.5;
+        const t = getState().currentTime * speed + (Number(a.pathOffset ?? 0) * Math.PI * 2) + seed * 0.001;
+        const r = 2 + (seed % 5) * 0.3;
+        obj.position.set(Math.cos(t) * r, obj.position.y, Math.sin(t) * r);
+        obj.rotation.y = -t + Math.PI/2;
         obj.updateMatrixWorld(true);
       } // idle: no-op
     }
