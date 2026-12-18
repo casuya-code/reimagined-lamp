@@ -1,0 +1,41 @@
+﻿# 3D Studio File Format Changelog
+
+## Rules (compatibility)
+- Additive changes only.
+- Bump `sceneData.version` on structural changes.
+- Keep loading older versions (default/merge missing fields).
+- Never remove or rename existing fields.
+- Never regenerate IDs on load.
+- Never persist runtime-only fields (e.g. physics `_vel`).
+- Keep unknown data when possible.
+
+## v7 (existing baseline)
+- Core scene: joints/keyframes/timeline/camera/props/paint/settings.
+- NLA, physics, skin, plugins, cinematic/story/morph/audio, terrain/foliage/water, constraints.
+
+## v8 (current)
+- Added `settings.motionBlur`:
+  - `{ enabled: boolean; samples: 4|8|16; shutter: number }`
+  - default: `{ enabled:false, samples:8, shutter:180 }`
+
+## Additive fields added during Phase 2-6 work (backward-compatible)
+- `sceneData.paths?: ScenePath[]` (default `[]`)
+- `SceneProp.instanced?: boolean`
+- `SceneProp.instances?: PropInstance[]`
+- `SceneConstraint.type` includes `"follow-path"` plus optional `pathId/speed/pathOffset/loopMode/alignToTangent/upAxis`
+- `sceneData.tracks?: PropertyTrack[]` (default `[]`)
+- `sceneData.particles?: ParticleEmitter[]` (default `[]`)
+- `sceneData.graph?: { nodes: GraphNode[]; edges: GraphEdge[] }` (default empty graph)
+- `settings.environment.timeOfDay?: number` (default `12`)
+- `settings.environment.weather?: 'clear'|'rain'|'snow'|'dust'|'fog'` (default `clear`)
+- `settings.environment.wind?: number` (default `0.2`)
+
+## Runtime-only (never saved)
+- Physics transient velocity `_vel` on props (stripped on save/export/load normalization).
+
+## Additive fields (Phase 6 follow-up)
+- `SceneProp.clipName?: string`
+- `SceneProp.animationSpeed?: number`
+- `SceneProp.animationRemap?: Record<string,string>`
+- `sceneData.assets?: AssetRecord[]` (default `[]`)
+- `sceneData.agents?: AgentInstance[]` (default `[]`)

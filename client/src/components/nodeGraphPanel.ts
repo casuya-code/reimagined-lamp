@@ -1,0 +1,435 @@
+﻿import { addGraphEdge, addGraphNode, clearGraph, getState, removeGraphEdge, removeGraphNode, updateGraphNode } from '../state/appStore';
+import { makePanelDraggable } from '../interactions/panelDragger';
+
+type PortType = 'float'|'vec3'|'any';
+const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<string,PortType> }> = {
+  Time: { ins: {}, outs: { value:'float' } },
+  Frame: { ins: {}, outs: { value:'float' } },
+  Constant: { ins: {}, outs: { value:'float' } },
+  Sin: { ins: { value:'float' }, outs: { value:'float' } },
+  Add: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Subtract: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Multiply: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Divide: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Power: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Mod: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Abs: { ins: { value:'float' }, outs: { value:'float' } },
+  Floor: { ins: { value:'float' }, outs: { value:'float' } },
+  Ceil: { ins: { value:'float' }, outs: { value:'float' } },
+  Min: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Max: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Clamp: { ins: { value:'float' }, outs: { value:'float' } },
+  Lerp: { ins: { a:'float', b:'float', t:'float' }, outs: { value:'float' } },
+  Remap: { ins: { value:'float' }, outs: { value:'float' } },
+  Smoothstep: { ins: { value:'float' }, outs: { value:'float' } },
+  Step: { ins: { value:'float' }, outs: { value:'float' } },
+  Compare: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
+  Switch: { ins: { condition:'float', a:'float', b:'float' }, outs: { value:'float' } },
+  Noise: { ins: { value:'float' }, outs: { value:'float' } },
+  Random: { ins: { value:'float' }, outs: { value:'float' } },
+  Oscillator: { ins: { amplitude:'float', frequency:'float' }, outs: { value:'float' } },
+  PingPong: { ins: { value:'float' }, outs: { value:'float' } },
+  SampleTrack: { ins: {}, outs: { value:'float' } },
+  PathSample: { ins: { t:'float' }, outs: { x:'float', y:'float', z:'float' } },
+  GetPropPosition: { ins: {}, outs: { x:'float', y:'float', z:'float', value:'float' } },
+  Vector3: { ins: { x:'float', y:'float', z:'float' }, outs: { x:'float', y:'float', z:'float', value:'float' } },
+  Reroute: { ins: { value:'any' }, outs: { value:'any' } },
+  Comment: { ins: {}, outs: {} },
+  Backdrop: { ins: {}, outs: {} },
+  SetLightIntensity: { ins: { value:'float' }, outs: { value:'float' } },
+  SetCameraFov: { ins: { value:'float' }, outs: { value:'float' } },
+  SetPropPosition: { ins: { x:'float', y:'float', z:'float' }, outs: { value:'float' } },
+  SetPropPositionY: { ins: { value:'float' }, outs: { value:'float' } },
+  SetPropRotationY: { ins: { value:'float' }, outs: { value:'float' } },
+  SetPropScaleUniform: { ins: { value:'float' }, outs: { value:'float' } },
+  SetPropVisible: { ins: { value:'float' }, outs: { value:'float' } },
+  SetMaterialRoughness: { ins: { value:'float' }, outs: { value:'float' } },
+  SetMaterialMetalness: { ins: { value:'float' }, outs: { value:'float' } },
+  SetExposure: { ins: { value:'float' }, outs: { value:'float' } },
+};
+function portType(nodeType:string, port:string, dir:'in'|'out'): PortType {
+  const def = NODE_PORTS[nodeType] || { ins:{in:'any'}, outs:{out:'any'} };
+  return (dir==='in' ? def.ins[port] : def.outs[port]) || 'any';
+}
+function canConnect(fromType:PortType, toType:PortType){ return fromType==='any' || toType==='any' || fromType===toType; }
+
+export function mountNodeGraphPanel(root: HTMLElement) {
+  const panel = document.createElement('div');
+  panel.className = 'panel node-graph-panel';
+  panel.style.cssText = 'top:72px;left:330px;width:760px;height:420px;display:none;resize:both;overflow:hidden;';
+  panel.innerHTML = `
+    <header data-handle><span>Node Graph</span><span class="panel-sub">Phase 5 editor (minimal)</span></header>
+    <div class="body" style="padding:8px;display:flex;flex-direction:column;gap:8px;height:calc(100% - 42px);">
+      <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center;">
+        <input data-node-search placeholder="Search node..." style="width:140px" />
+        <select data-node-type style="width:170px"></select>
+        <button class="ghost small" data-add-selected>Add</button>
+        <button class="ghost small" data-dup>Duplicate</button>
+        <button class="ghost small" data-copy>Copy</button>
+        <button class="ghost small" data-paste>Paste</button>
+        <button class="ghost small danger-text" data-clear>Clear</button>
+        <span class="muted small" data-status></span>
+      </div>
+      <div style="display:flex;gap:8px;min-height:0;flex:1;">
+        <div data-canvas style="position:relative;flex:1;min-width:0;min-height:260px;background:#0c101a;border:1px solid #26304a;border-radius:8px;overflow:hidden;cursor:grab;">
+          <div data-viewport style="position:absolute;inset:0;transform-origin:0 0;">
+            <svg data-edges style="position:absolute;left:0;top:0;width:4000px;height:4000px;pointer-events:none;overflow:visible;"></svg>
+            <div data-nodes style="position:absolute;left:0;top:0;width:4000px;height:4000px;"></div>
+          </div>
+          <div style="position:absolute;right:8px;bottom:8px;display:flex;gap:4px;">
+            <button class="ghost small" data-zoom-in>+</button>
+            <button class="ghost small" data-zoom-out>-</button>
+            <button class="ghost small" data-zoom-fit>Fit</button>
+          </div>
+          <canvas data-minimap width="160" height="100" style="position:absolute;right:8px;top:8px;width:160px;height:100px;background:rgba(10,14,24,0.85);border:1px solid #334; border-radius:6px;"></canvas>
+        </div>
+        <div style="width:220px;display:flex;flex-direction:column;gap:6px;min-height:0;">
+          <div class="muted small">Selected node</div>
+          <div data-props class="muted small" style="white-space:pre-wrap;"></div>
+          <label class="small">Prop ID<input data-prop-id style="width:100%" /></label>
+          <label class="small">Value / A<input data-const-val type="number" step="0.1" style="width:100%" /></label>
+          <label class="small">B / Min / Freq<input data-b-val type="number" step="0.1" style="width:100%" /></label>
+          <label class="small">Target / Path / Light<input data-target-val style="width:100%" /></label>
+          <label class="small">Property<input data-propname-val style="width:100%" /></label>
+          <button class="ghost small" data-apply-props>Apply</button>
+          <button class="ghost small danger-text" data-delete>Delete Node</button>
+          <div class="muted small" style="margin-top:4px;">Edges (click to delete)</div>
+          <div data-edges-list style="overflow:auto;max-height:120px;font-size:11px;"></div>
+        </div>
+      </div>
+      <div class="muted small">Drag nodes. Click an output dot then an input dot to connect. Unknown nodes stay in data but are not editable here.</div>
+    </div>`;
+  root.appendChild(panel);
+  makePanelDraggable(panel, panel.querySelector<HTMLElement>('[data-handle]')!);
+
+  const canvas = panel.querySelector<HTMLElement>('[data-canvas]')!;
+  const viewport = panel.querySelector<HTMLElement>('[data-viewport]')!;
+  const nodesLayer = panel.querySelector<HTMLElement>('[data-nodes]')!;
+  const edgesSvg = panel.querySelector<SVGSVGElement>('[data-edges]')!;
+  const previewPath = document.createElementNS('http://www.w3.org/2000/svg','path');
+  previewPath.setAttribute('stroke','#ffd166'); previewPath.setAttribute('fill','none'); previewPath.setAttribute('stroke-width','2'); previewPath.setAttribute('stroke-dasharray','5 4');
+  edgesSvg.appendChild(previewPath);
+  const status = panel.querySelector<HTMLElement>('[data-status]')!;
+  const propsBox = panel.querySelector<HTMLElement>('[data-props]')!;
+  const propIdInput = panel.querySelector<HTMLInputElement>('[data-prop-id]')!;
+  const constValInput = panel.querySelector<HTMLInputElement>('[data-const-val]')!;
+  const bValInput = panel.querySelector<HTMLInputElement>('[data-b-val]')!;
+  const targetInput = panel.querySelector<HTMLInputElement>('[data-target-val]')!;
+  const propNameInput = panel.querySelector<HTMLInputElement>('[data-propname-val]')!;
+  const edgesList = panel.querySelector<HTMLElement>('[data-edges-list]')!;
+  const minimap = panel.querySelector<HTMLCanvasElement>('[data-minimap]')!;
+
+  let selectedNodeId: string | null = null;
+  let pendingOut: { nodeId: string; port: string } | null = null;
+  let drag: { nodeId: string; ox: number; oy: number; startX: number; startY: number } | null = null;
+  let pan: { startX:number; startY:number; ox:number; oy:number } | null = null;
+  let view = { x: 0, y: 0, scale: 1 };
+  let mouseScene = { x: 0, y: 0 };
+  const applyView = () => { viewport.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`; };
+  applyView();
+
+  const nodeTypes = Object.keys(NODE_PORTS);
+  const typeSel = panel.querySelector<HTMLSelectElement>('[data-node-type]')!;
+  const searchInput = panel.querySelector<HTMLInputElement>('[data-node-search]')!;
+  const refreshTypeOptions = () => {
+    const q = searchInput.value.trim().toLowerCase();
+    const items = nodeTypes.filter(t => !q || t.toLowerCase().includes(q));
+    typeSel.innerHTML = items.map(t => `<option value="${t}">${t}</option>`).join('') || '<option value="Constant">Constant</option>';
+  };
+  refreshTypeOptions();
+  searchInput.addEventListener('input', refreshTypeOptions);
+  const addNodeOfType = (type: string) => {
+    const props: any = {};
+    if (type === 'Constant') props.value = 1;
+    if (type === 'SetPropPositionY' || type === 'SetPropPosition' || type === 'SetPropRotationY' || type === 'SetPropScaleUniform' || type === 'SetPropVisible') props.propId = getState().selectedPropId || '';
+    if (type === 'SetLightIntensity') { props.light = 'key'; props.value = 1; }
+    if (type === 'SampleTrack') { props.target = 'light.key'; props.property = 'intensity'; }
+    if (type === 'PathSample') { props.pathId = (getState().paths?.[0]?.id || ''); props.t = 0; }
+    if (type === 'Remap') { props.inMin = 0; props.inMax = 1; props.outMin = 0; props.outMax = 1; }
+    if (type === 'Oscillator') { props.amplitude = 1; props.frequency = 1; props.phase = 0; }
+    addGraphNode(type, props);
+  };
+  panel.querySelector('[data-add-selected]')?.addEventListener('click', () => addNodeOfType(typeSel.value || 'Constant'));
+  panel.querySelector('[data-dup]')?.addEventListener('click', () => {
+    const g = (getState() as any).graph;
+    const n = g?.nodes?.find((x:any)=>x.id===selectedNodeId);
+    if (!n) return;
+    addGraphNode(n.type, { ...(n.props||{}) });
+  });
+  let clipboardNode: any = null;
+  panel.querySelector('[data-copy]')?.addEventListener('click', () => {
+    const g = (getState() as any).graph;
+    const n = g?.nodes?.find((x:any)=>x.id===selectedNodeId);
+    if (n) clipboardNode = JSON.parse(JSON.stringify(n));
+  });
+  panel.querySelector('[data-paste]')?.addEventListener('click', () => {
+    if (!clipboardNode) return;
+    addGraphNode(clipboardNode.type, { ...(clipboardNode.props||{}) });
+  });
+  panel.querySelector('[data-clear]')?.addEventListener('click', () => { selectedNodeId = null; pendingOut = null; clearGraph(); });
+  panel.querySelector('[data-delete]')?.addEventListener('click', () => { if (selectedNodeId) { removeGraphNode(selectedNodeId); selectedNodeId = null; } });
+  panel.querySelector('[data-apply-props]')?.addEventListener('click', () => {
+    if (!selectedNodeId) return;
+    const g = (getState() as any).graph;
+    const n = g?.nodes?.find((x:any)=>x.id===selectedNodeId);
+    if (!n) return;
+    const p: any = { ...(n.props||{}) };
+    if (propIdInput.value) p.propId = propIdInput.value;
+    if (constValInput.value !== '') {
+      if (n.type === 'Oscillator') p.amplitude = Number(constValInput.value);
+      else if (n.type === 'Remap') p.inMin = Number(constValInput.value);
+      else p.value = Number(constValInput.value);
+    }
+    if (bValInput.value !== '') {
+      if (n.type === 'Oscillator') p.frequency = Number(bValInput.value);
+      else if (n.type === 'Remap') p.inMax = Number(bValInput.value);
+      else if (n.type === 'Clamp') p.min = Number(bValInput.value);
+      else p.b = Number(bValInput.value);
+    }
+    if (targetInput.value !== '') {
+      if (n.type === 'SampleTrack') p.target = targetInput.value;
+      else if (n.type === 'PathSample') p.pathId = targetInput.value;
+      else if (n.type === 'SetLightIntensity') p.light = targetInput.value;
+    }
+    if (propNameInput.value !== '') {
+      if (n.type === 'SampleTrack') p.property = propNameInput.value;
+    }
+    // Remap outputs via property field as "outMin,outMax" convenience
+    if (n.type === 'Remap' && propNameInput.value.includes(',')) {
+      const [om, ox] = propNameInput.value.split(',').map(Number);
+      if (Number.isFinite(om)) p.outMin = om;
+      if (Number.isFinite(ox)) p.outMax = ox;
+    }
+    updateGraphNode(selectedNodeId, { props: p });
+  });
+
+  panel.addEventListener('pointerdown', () => { (window as any).__studioLastPanel = 'nodes'; });
+  canvas.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).closest('[data-node-card],[data-zoom-in],[data-zoom-out],[data-zoom-fit],[data-in],[data-out]')) return;
+    pan = { startX: e.clientX, startY: e.clientY, ox: view.x, oy: view.y };
+    canvas.style.cursor = 'grabbing';
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseScene = { x: (e.clientX - rect.left - view.x) / view.scale, y: (e.clientY - rect.top - view.y) / view.scale };
+    if (drag) {
+      const x = drag.ox + (e.clientX - drag.startX) / view.scale;
+      const y = drag.oy + (e.clientY - drag.startY) / view.scale;
+      updateGraphNode(drag.nodeId, { x: Math.max(0, x), y: Math.max(0, y) });
+      return;
+    }
+    if (pan) {
+      view.x = pan.ox + (e.clientX - pan.startX);
+      view.y = pan.oy + (e.clientY - pan.startY);
+      applyView();
+    }
+    // preview
+    if (pendingOut) {
+      const g = (getState() as any).graph || { nodes: [] };
+      const a = (g.nodes||[]).find((n:any)=>n.id===pendingOut!.nodeId);
+      if (a) {
+        const aPorts = NODE_PORTS[a.type] || { ins:{in:'any' as PortType}, outs:{out:'any' as PortType} };
+        const aOuts = Object.keys(aPorts.outs);
+        const ax = (a.x||20) + 132; const ay = (a.y||20) + 30 + Math.max(0, aOuts.indexOf(pendingOut.port)) * 16;
+        const dx = Math.max(30, Math.abs(mouseScene.x-ax)*0.5);
+        previewPath.setAttribute('d', `M ${ax} ${ay} C ${ax+dx} ${ay}, ${mouseScene.x-dx} ${mouseScene.y}, ${mouseScene.x} ${mouseScene.y}`);
+        previewPath.style.display = '';
+      }
+    } else {
+      previewPath.style.display = 'none';
+    }
+  });
+  window.addEventListener('pointerup', () => { drag = null; pan = null; canvas.style.cursor = 'grab'; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.1 : 0.9;
+    const next = Math.max(0.3, Math.min(2.5, view.scale * factor));
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    const wx = (cx - view.x) / view.scale;
+    const wy = (cy - view.y) / view.scale;
+    view.scale = next;
+    view.x = cx - wx * view.scale;
+    view.y = cy - wy * view.scale;
+    applyView();
+  }, { passive: false });
+  panel.querySelector('[data-zoom-in]')?.addEventListener('click', () => { view.scale = Math.min(2.5, view.scale * 1.1); applyView(); });
+  panel.querySelector('[data-zoom-out]')?.addEventListener('click', () => { view.scale = Math.max(0.3, view.scale * 0.9); applyView(); });
+  panel.querySelector('[data-zoom-fit]')?.addEventListener('click', () => { view = { x: 10, y: 10, scale: 1 }; applyView(); });
+  minimap.addEventListener('pointerdown', (e) => {
+    const mm = (minimap as any)._mm; if (!mm) return;
+    const rect = minimap.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (minimap.width / rect.width);
+    const my = (e.clientY - rect.top) * (minimap.height / rect.height);
+    const wx = mx / mm.s + mm.minX;
+    const wy = my / mm.s + mm.minY;
+    view.x = canvas.clientWidth/2 - wx * view.scale;
+    view.y = canvas.clientHeight/2 - wy * view.scale;
+    applyView();
+  });
+
+  function render() {
+    const g = (getState() as any).graph || { nodes: [], edges: [] };
+    nodesLayer.innerHTML = '';
+    edgesSvg.innerHTML = '';
+    edgesSvg.appendChild(previewPath);
+
+    // edges
+    for (const e of g.edges as any[]) {
+      const fromEl = nodesLayer.querySelector(`[data-node-id="${e.fromNode}"][data-port-out="${e.fromPort}"]`) as HTMLElement | null;
+      const toEl = nodesLayer.querySelector(`[data-node-id="${e.toNode}"][data-port-in="${e.toPort}"]`) as HTMLElement | null;
+      // will draw after nodes exist; so compute using node positions/ports
+    }
+
+    for (const n of g.nodes as any[]) {
+      const known = !!NODE_PORTS[n.type];
+      const ports = NODE_PORTS[n.type] || { ins: { in:'any' as PortType }, outs: { out:'any' as PortType } };
+      const ins = Object.keys(ports.ins);
+      const outs = Object.keys(ports.outs);
+      const isFrame = n.type === 'Backdrop';
+      const isComment = n.type === 'Comment';
+      const el = document.createElement('div');
+      el.dataset.nodeCard = '1';
+      const baseBg = !known ? '#3a3a3a' : isFrame ? 'rgba(90,120,180,0.18)' : isComment ? 'rgba(255,240,150,0.12)' : '#161c2d';
+      const border = selectedNodeId===n.id ? '#6aa8ff' : (!known ? '#888' : '#2f395a');
+      const w = isFrame ? Math.max(220, Number(n.props?.w||260)) : 130;
+      const h = isFrame ? Math.max(120, Number(n.props?.h||140)) : undefined;
+      el.style.cssText = `position:absolute;left:${n.x||20}px;top:${n.y||20}px;min-width:${w}px;${h?`min-height:${h}px;`:''}background:${baseBg};border:1px solid ${border};border-radius:8px;padding:6px;font-size:11px;color:${!known?'#eee':'#dbe3ff'};user-select:none;${isFrame?'z-index:0;':''}`;
+      const summary = n.type==='Constant' ? `v=${n.props?.value ?? 0}`
+        : (n.type==='SetPropPositionY' || n.type==='SetPropPosition' || n.type==='SetPropRotationY' || n.type==='SetPropScaleUniform' || n.type==='SetPropVisible') ? `prop=${(n.props?.propId||'').slice(0,6)}`
+        : n.type==='SampleTrack' ? `${n.props?.target||''}.${n.props?.property||''}`
+        : n.type==='PathSample' ? `path=${(n.props?.pathId||'').slice(0,6)}`
+        : n.type==='SetLightIntensity' ? `${n.props?.light||'key'}`
+        : n.type==='Comment' ? String(n.props?.text || 'Comment')
+        : n.type==='Backdrop' ? String(n.props?.title || 'Frame')
+        : !known ? 'Unknown node (preserved)' : '';
+      const collapsed = !!n.props?.collapsed;
+      el.innerHTML = `<div data-drag-handle style="font-weight:600;margin-bottom:4px;cursor:move;display:flex;justify-content:space-between;gap:6px;"><span>${!known ? '⚠ ' : ''}${n.type}</span><button data-collapse style="background:none;border:none;color:#9fb2de;cursor:pointer;padding:0 2px;">${collapsed?'▸':'▾'}</button></div>
+        ${collapsed ? '' : `<div style="display:flex;justify-content:space-between;gap:8px;">
+          <div>${ins.map(p=>`<div data-in="${p}" style="cursor:pointer;color:#9fb2de;">● ${p}</div>`).join('')}</div>
+          <div>${outs.map(p=>`<div data-out="${p}" style="cursor:pointer;color:#ffd166;text-align:right;">${p} ●</div>`).join('')}</div>
+        </div>
+        <div style="margin-top:4px;color:#8ea0c8;min-height:14px;white-space:pre-wrap;">${summary}</div>`}`;
+      el.addEventListener('pointerdown', (ev) => {
+        if ((ev.target as HTMLElement).closest('[data-in],[data-out],[data-collapse]')) return;
+        selectedNodeId = n.id;
+        drag = { nodeId: n.id, ox: n.x||20, oy: n.y||20, startX: ev.clientX, startY: ev.clientY };
+        (ev.currentTarget as HTMLElement).setPointerCapture?.((ev as PointerEvent).pointerId);
+      });
+      el.querySelector('[data-collapse]')?.addEventListener('click', (ev) => { ev.stopPropagation(); updateGraphNode(n.id, { props: { ...(n.props||{}), collapsed: !n.props?.collapsed } }); });
+      el.querySelectorAll<HTMLElement>('[data-out]').forEach(pEl => pEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        pendingOut = { nodeId: n.id, port: pEl.dataset.out! };
+        status.textContent = `Connecting from ${n.type}.${pEl.dataset.out}...`;
+      }));
+      el.querySelectorAll<HTMLElement>('[data-in]').forEach(pEl => pEl.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (!pendingOut) return;
+        const fromNode = (g.nodes as any[]).find((x:any)=>x.id===pendingOut!.nodeId);
+        const fromT = fromNode ? portType(fromNode.type, pendingOut.port, 'out') : 'any';
+        const toT = portType(n.type, pEl.dataset.in!, 'in');
+        if (!canConnect(fromT, toT)) {
+          status.textContent = `Type mismatch: ${fromT} -> ${toT}`;
+          pendingOut = null;
+          return;
+        }
+        addGraphEdge(pendingOut.nodeId, pendingOut.port, n.id, pEl.dataset.in!);
+        status.textContent = 'Connected';
+        pendingOut = null;
+      }));
+      nodesLayer.appendChild(el);
+    }
+
+    // draw edges after nodes rendered
+    const nodePos = new Map<string, any>();
+    for (const n of g.nodes as any[]) nodePos.set(n.id, n);
+    for (const e of g.edges as any[]) {
+      const a = nodePos.get(e.fromNode); const b = nodePos.get(e.toNode); if (!a || !b) continue;
+      const aPorts = NODE_PORTS[a.type] || { ins: { in:'any' as PortType }, outs: { out:'any' as PortType } };
+      const bPorts = NODE_PORTS[b.type] || { ins: { in:'any' as PortType }, outs: { out:'any' as PortType } };
+      const aOuts = Object.keys(aPorts.outs); const bIns = Object.keys(bPorts.ins);
+      const ax = (a.x||20) + 132; const ay = (a.y||20) + 30 + Math.max(0, aOuts.indexOf(e.fromPort)) * 16;
+      const bx = (b.x||20) + 2; const by = (b.y||20) + 30 + Math.max(0, bIns.indexOf(e.toPort)) * 16;
+      const path = document.createElementNS('http://www.w3.org/2000/svg','path');
+      const dx = Math.max(30, Math.abs(bx-ax)*0.5);
+      path.setAttribute('d', `M ${ax} ${ay} C ${ax+dx} ${ay}, ${bx-dx} ${by}, ${bx} ${by}`);
+      path.setAttribute('stroke', '#7c9cff'); path.setAttribute('fill','none'); path.setAttribute('stroke-width','2');
+      edgesSvg.appendChild(path);
+    }
+
+    const sel = (g.nodes as any[]).find((n:any)=>n.id===selectedNodeId);
+    propsBox.textContent = sel ? `id: ${sel.id.slice(0,8)}\ntype: ${sel.type}\n${JSON.stringify(sel.props||{})}` : '(none)';
+    if (sel && document.activeElement !== propIdInput) propIdInput.value = sel.props?.propId || '';
+    if (sel && document.activeElement !== constValInput) {
+      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : sel.props?.value);
+      constValInput.value = String(v ?? (sel.type === 'Constant' ? 1 : 0));
+    }
+    if (sel && document.activeElement !== bValInput) {
+      const v = sel.type === 'Oscillator' ? sel.props?.frequency : (sel.type === 'Remap' ? sel.props?.inMax : (sel.props?.b ?? sel.props?.min ?? 0));
+      bValInput.value = String(v ?? 0);
+    }
+    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || '';
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : '');
+    edgesList.innerHTML = '';
+    for (const e of g.edges as any[]) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;gap:4px;margin:2px 0;';
+      const a = (g.nodes||[]).find((n:any)=>n.id===e.fromNode);
+      const b = (g.nodes||[]).find((n:any)=>n.id===e.toNode);
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;">${a?.type||'?'}→${b?.type||'?'}:${e.toPort}</span>`;
+      const del = document.createElement('button');
+      del.className = 'ghost small danger-text'; del.textContent = 'x';
+      del.addEventListener('click', () => removeGraphEdge(e.id));
+      row.appendChild(del);
+      edgesList.appendChild(row);
+    }
+    if (!pendingOut) { status.textContent = `${g.nodes.length} nodes, ${g.edges.length} edges`; previewPath.style.display='none'; }
+
+    // minimap
+    const mm = minimap.getContext('2d');
+    if (mm) {
+      mm.clearRect(0,0,minimap.width,minimap.height);
+      mm.fillStyle = 'rgba(255,255,255,0.04)';
+      mm.fillRect(0,0,minimap.width,minimap.height);
+      const nodes = (g.nodes as any[]);
+      if (nodes.length) {
+        let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+        for (const n of nodes) { minX=Math.min(minX,n.x||0); minY=Math.min(minY,n.y||0); maxX=Math.max(maxX,(n.x||0)+140); maxY=Math.max(maxY,(n.y||0)+60); }
+        const pad=40; minX-=pad; minY-=pad; maxX+=pad; maxY+=pad;
+        const sx = minimap.width / Math.max(1,(maxX-minX));
+        const sy = minimap.height / Math.max(1,(maxY-minY));
+        const s = Math.min(sx, sy);
+        for (const n of nodes) {
+          mm.fillStyle = n.id===selectedNodeId ? '#6aa8ff' : '#6f7f9f';
+          mm.fillRect(( (n.x||0)-minX)*s, ((n.y||0)-minY)*s, 10, 6);
+        }
+        // viewport rect
+        const vw = canvas.clientWidth / view.scale;
+        const vh = canvas.clientHeight / view.scale;
+        const vx = (-view.x) / view.scale;
+        const vy = (-view.y) / view.scale;
+        mm.strokeStyle = '#ffd166';
+        mm.lineWidth = 1;
+        mm.strokeRect((vx-minX)*s, (vy-minY)*s, vw*s, vh*s);
+        (minimap as any)._mm = { minX, minY, s };
+      }
+    }
+  }
+
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable) return;
+    if (panel.style.display === 'none') return;
+    if ((window as any).__studioLastPanel && (window as any).__studioLastPanel !== 'nodes') return;
+    if (e.key === 'Escape') { pendingOut = null; selectedNodeId = null; previewPath.style.display='none'; status.textContent = 'Selection cleared'; return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNodeId) {
+      removeGraphNode(selectedNodeId);
+      selectedNodeId = null;
+      status.textContent = 'Node deleted';
+      e.preventDefault();
+    }
+  });
+
+  return render;
+}

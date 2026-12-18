@@ -1,4 +1,4 @@
-import { getState, samplePoseAt, setState, setJointRotationAtKeyframe, moveKeyframe, deleteKeyframeById, captureKeyframe, pushHistory, setKeyframeEasing } from '../state/appStore';
+﻿import { getState, samplePoseAt, setState, setJointRotationAtKeyframe, moveKeyframe, deleteKeyframeById, captureKeyframe, pushHistory, setKeyframeEasing, samplePropertyTrackValue, movePropertyTrackKey, removePropertyTrackKey } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
 export function mountGraphPanel(root: HTMLElement) {
@@ -11,6 +11,12 @@ export function mountGraphPanel(root: HTMLElement) {
       <span class="panel-sub" data-graph-label>Selected joint</span>
     </header>
     <div class="body" style="padding:8px;">
+      <div class="row" style="gap:8px;margin-bottom:8px;align-items:center;">
+        <label class="small">Source
+          <select data-graph-source><option value="joint">Joint rotation</option><option value="track">Property track</option></select>
+        </label>
+        <select data-graph-track style="max-width:220px;"></select>
+      </div>
       <canvas data-graph width="520" height="220" style="width:100%;height:220px;display:block;border-radius:8px;background:#0f1320;cursor:crosshair;"></canvas>
       <div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span class="tip" data-tip="Red=X Green=Y Blue=Z. Click key to select/drag. Double-click add key. Delete removes selected key. Select a key then set easing/bezier below.">i</span>
@@ -44,12 +50,16 @@ export function mountGraphPanel(root: HTMLElement) {
   const bezierWrap = panel.querySelector<HTMLElement>('[data-bezier-wrap]')!;
   const bezierCanvas = panel.querySelector<HTMLCanvasElement>('[data-bezier]')!;
   const bezierVal = panel.querySelector<HTMLElement>('[data-bezier-val]')!;
+  const sourceSel = panel.querySelector<HTMLSelectElement>('[data-graph-source]')!;
+  const trackSel = panel.querySelector<HTMLSelectElement>('[data-graph-track]')!;
   const bctx = bezierCanvas.getContext('2d')!;
   const ctx = canvas.getContext('2d')!;
 
   type Sel = { keyframeId: string; axis: 'x'|'y'|'z' } | null;
   let selected: Sel = null;
   let dragging: Sel = null;
+  let selectedTrackKey: { trackId: string; keyId: string } | null = null;
+  let draggingTrackKey: { trackId: string; keyId: string } | null = null;
 
   const colors: Array<{ key: 'x'|'y'|'z'; color: string }> = [
     { key: 'x', color: '#ff6b7a' },
@@ -99,8 +109,41 @@ export function mountGraphPanel(root: HTMLElement) {
     return best;
   }
 
+  panel.addEventListener('pointerdown', () => { (window as any).__studioLastPanel = 'graph'; });
   canvas.addEventListener('pointerdown', (e) => {
     const s = getState();
+    if (sourceSel.value === 'track') {
+      const tracks = ((s as any).tracks || []) as any[];
+      const track = tracks.find((t:any)=>t.id===trackSel.value) || tracks[0];
+      if (!track) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+      const duration = Math.max(0.001, s.duration);
+      let min = Infinity, max = -Infinity;
+      for (const k of (track.keys||[])) { min = Math.min(min, Number(k.value)); max = Math.max(max, Number(k.value)); }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) { min = -1; max = 1; }
+      if (Math.abs(max-min) < 0.001) { min -= 1; max += 1; }
+      const pad = (max-min) * 0.15; min -= pad; max += pad;
+      const mapX = (t:number)=> (t/duration)*canvas.width;
+      const mapY = (v:number)=> canvas.height - ((v-min)/(max-min||1))*canvas.height;
+      let best:any=null;
+      for (const k of (track.keys||[])) {
+        const d = Math.hypot(mapX(k.time)-x, mapY(Number(k.value))-y);
+        if (d <= 8 && (!best || d < best.d)) best = { keyId:k.id, d };
+      }
+      if (best) {
+        selectedTrackKey = { trackId: track.id, keyId: best.keyId };
+        draggingTrackKey = selectedTrackKey;
+        canvas.setPointerCapture(e.pointerId);
+        selLabel.textContent = 'Selected track key (drag to edit, Del to remove)';
+        return;
+      }
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      setState({ currentTime: ratio * getState().duration, playing: false });
+      return;
+    }
+
     const joint = s.selectedJoint;
     if (!joint) return;
     const hit = hitTest(e);
@@ -118,6 +161,26 @@ export function mountGraphPanel(root: HTMLElement) {
   });
 
   canvas.addEventListener('pointermove', (e) => {
+    if (draggingTrackKey && sourceSel.value === 'track') {
+      const s = getState();
+      const tracks = ((s as any).tracks || []) as any[];
+      const track = tracks.find((t:any)=>t.id===draggingTrackKey!.trackId);
+      if (!track) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+      const duration = Math.max(0.001, s.duration);
+      let min = Infinity, max = -Infinity;
+      for (const k of (track.keys||[])) { min = Math.min(min, Number(k.value)); max = Math.max(max, Number(k.value)); }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) { min = -1; max = 1; }
+      if (Math.abs(max-min) < 0.001) { min -= 1; max += 1; }
+      const pad = (max-min) * 0.15; min -= pad; max += pad;
+      const t = Math.max(0, Math.min(duration, (x / canvas.width) * duration));
+      const v = min + ((canvas.height - y) / canvas.height) * (max - min || 1);
+      const nextTracks = tracks.map((tr:any)=> tr.id!==track.id ? tr : ({ ...tr, keys: (tr.keys||[]).map((k:any)=> k.id===draggingTrackKey!.keyId ? { ...k, time: t, value: v } : k).sort((a:any,b:any)=>a.time-b.time) }));
+      setState({ ...( { tracks: nextTracks } as any), dirty: true });
+      return;
+    }
     if (!dragging) return;
     const s = getState();
     const joint = s.selectedJoint;
@@ -133,7 +196,7 @@ export function mountGraphPanel(root: HTMLElement) {
     moveKeyframe(dragging.keyframeId, t, { recordHistory: false });
   });
 
-  const endDrag = (e: PointerEvent) => { if (dragging) { dragging = null; canvas.releasePointerCapture?.(e.pointerId); } };
+  const endDrag = (e: PointerEvent) => { if (dragging) { dragging = null; canvas.releasePointerCapture?.(e.pointerId); } if (draggingTrackKey) { draggingTrackKey = null; canvas.releasePointerCapture?.(e.pointerId); } };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
 
@@ -159,13 +222,23 @@ export function mountGraphPanel(root: HTMLElement) {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!selected) return;
     const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable) return;
+    if (panel.style.display === 'none') return;
+    if ((window as any).__studioLastPanel === 'nodes') return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (sourceSel.value === 'track' && selectedTrackKey) {
+        removePropertyTrackKey(selectedTrackKey.trackId, selectedTrackKey.keyId);
+        selectedTrackKey = null;
+        selLabel.textContent = 'Selected track key deleted';
+        e.preventDefault();
+        return;
+      }
+      if (!selected) return;
       deleteKeyframeById(selected.keyframeId);
       selected = null;
       selLabel.textContent = 'Selected key deleted';
+      e.preventDefault();
     }
   });
 
@@ -238,8 +311,17 @@ export function mountGraphPanel(root: HTMLElement) {
 
   return () => {
     const s = getState();
+    const tracks = ((s as any).tracks || []) as Array<{ id:string; target:string; property:string; keys:any[] }>;
+    // refresh track selector
+    const prevTrack = trackSel.value;
+    const options = tracks.map(t => ({ id: t.id, label: `${t.target} Â· ${t.property} (${t.keys?.length||0})` }));
+    if (trackSel.options.length !== options.length || [...trackSel.options].some((o,i)=>o.value !== options[i]?.id)) {
+      trackSel.innerHTML = options.map(o => `<option value="${o.id}">${o.label}</option>`).join('') || '<option value="">(no property tracks)</option>';
+      if (prevTrack && options.some(o=>o.id===prevTrack)) trackSel.value = prevTrack;
+    }
+
+    const mode = sourceSel.value === 'track' ? 'track' : 'joint';
     const joint = s.selectedJoint;
-    label.textContent = joint ? `Joint: ${joint} (${s.settings.interpolation})` : 'No joint selected';
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#0f1320';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -255,6 +337,46 @@ export function mountGraphPanel(root: HTMLElement) {
       const x = (i / 10) * canvas.width;
       ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
     }
+
+    if (mode === 'track') {
+      const track = tracks.find(t => t.id === trackSel.value) || tracks[0];
+      if (!track) {
+        label.textContent = 'Property tracks';
+        ctx.fillStyle = '#8a93ad'; ctx.font = '12px sans-serif';
+        ctx.fillText('No property tracks yet. Use Scene panel > Property Tracks to add keys.', 12, 20);
+        return;
+      }
+      label.textContent = `Track: ${track.target}.${track.property}`;
+      const duration = Math.max(0.001, s.duration);
+      // compute range
+      let min = Infinity, max = -Infinity;
+      for (const k of (track.keys||[])) { min = Math.min(min, Number(k.value)); max = Math.max(max, Number(k.value)); }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) { min = -1; max = 1; }
+      if (Math.abs(max-min) < 0.001) { min -= 1; max += 1; }
+      const pad = (max-min) * 0.15; min -= pad; max += pad;
+      const mapX = (t: number) => (t / duration) * canvas.width;
+      const mapY = (v: number) => canvas.height - ((v - min) / (max - min || 1)) * canvas.height;
+      // zero line
+      ctx.strokeStyle = '#3a4466'; ctx.beginPath(); ctx.moveTo(0, mapY(0)); ctx.lineTo(canvas.width, mapY(0)); ctx.stroke();
+      // curve
+      ctx.strokeStyle = '#6aa8ff'; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (let i=0;i<=200;i++){ const t=(i/200)*duration; const v = samplePropertyTrackValue(track.target, track.property, t) ?? 0; const x=mapX(t); const y=mapY(v); if(i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y); }
+      ctx.stroke();
+      // keys
+      for (const k of (track.keys||[])) {
+        const x = mapX(k.time), y = mapY(Number(k.value));
+        const isSel = selectedTrackKey?.trackId === track.id && selectedTrackKey?.keyId === k.id;
+        ctx.fillStyle = isSel ? '#ffd166' : '#ffffff';
+        ctx.beginPath(); ctx.arc(x,y,isSel?6:4,0,Math.PI*2); ctx.fill();
+      }
+      // playhead
+      const cx = mapX(s.currentTime); ctx.strokeStyle='#ffffff'; ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,canvas.height); ctx.stroke();
+      selLabel.textContent = `Track keys: ${(track.keys||[]).length} (track editing is keyframe-button driven in this slice)`;
+      bezierWrap.style.display = 'none';
+      return;
+    }
+
+    label.textContent = joint ? `Joint: ${joint} (${s.settings.interpolation})` : 'No joint selected';
 
     if (!joint) {
       ctx.fillStyle = '#8a93ad';
@@ -315,3 +437,4 @@ export function mountGraphPanel(root: HTMLElement) {
     drawBezierEditor();
   };
 }
+

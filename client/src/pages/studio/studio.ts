@@ -1,4 +1,4 @@
-﻿import studioHtml from './studio.html?raw';
+import studioHtml from './studio.html?raw';
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -17,6 +17,8 @@ import { buildEnvironment } from '../../scene3d/environment';
 import { createTerrainSystem } from '../../scene3d/terrainSystem';
 import { buildFoliageGroup, updateFoliageBillboards } from '../../scene3d/foliageSystem';
 import { createWaterSystem } from '../../scene3d/waterSystem';
+import { ParticleSystem } from '../../scene3d/particleSystem';
+import { evaluateNodeGraph } from '../../scene3d/nodeGraph';
 import { buildFigure } from '../../scene3d/figureBuilder';
 import { startAnimationLoop, applyPropPoses, applyPose } from '../../scene3d/animationLoop';
 import { disposeScene } from '../../scene3d/sceneDispose';
@@ -33,6 +35,7 @@ import { mountNlaPanel } from '../../components/nlaPanel';
 import { mountPhysicsPanel } from '../../components/physicsPanel';
 import { mountPluginPanel, reloadPlugins, emitPluginEvent } from '../../components/pluginPanel';
 import { mountCollabPanel } from '../../components/collabPanel';
+import { mountNodeGraphPanel } from '../../components/nodeGraphPanel';
 import { mountWeightPaintPanel } from '../../components/weightPaintPanel';
 import { mountMaterialPanel } from '../../components/materialPanel';
 import { mountCameraTimelinePanel } from '../../components/cameraTimelinePanel';
@@ -56,6 +59,8 @@ import {
   samplePoseAt,
   sampleMorphAt,
   sampleCameraAt,
+  samplePropertyTrackValue,
+  addAssetRecord,
   saveDraft,
   setSelectedProp,
   setSelectedJoint,
@@ -246,6 +251,8 @@ export async function mountStudio(root: HTMLElement) {
   let lastFoliageSig = '';
   const water = createWaterSystem();
   ctx.scene.add(water.mesh);
+  const particles = new ParticleSystem();
+  ctx.scene.add(particles.group);
   // Shoreline foam overlay (terrain-height based blend; pragmatic shoreline approximation)
   const shorelineGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
   shorelineGeo.rotateX(-Math.PI / 2);
@@ -452,10 +459,47 @@ export async function mountStudio(root: HTMLElement) {
         const old = modelMixers.get(prop.id);
         if (old) { old.stopAllAction(); modelMixers.delete(prop.id); }
         if (gltf.animations?.length) {
+          (group.userData as any).originalClips = gltf.animations;
+          const boneNames = new Set<string>();
+          gltf.animations.forEach((clip:any)=>clip.tracks.forEach((t:any)=>{ const n=String(t.name||''); const base=n.split(/[.\[]/)[0]; if(base) boneNames.add(base); }));
+          (group.userData as any).animationBoneNames = Array.from(boneNames).slice(0,200);
           const mixer = new THREE.AnimationMixer(model);
-          gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+          const applyClips = () => {
+            const cur = getState().props.find((pp:any)=>pp.id===prop.id) as any;
+            const remap = (cur?.animationRemap || {}) as Record<string,string>;
+            const remapClip = (clip: THREE.AnimationClip) => {
+              const entries = Object.entries(remap);
+              if (!entries.length) return clip;
+              const tracks = clip.tracks.map((t) => {
+                let name = t.name;
+                for (const [from,to] of entries) { if (name === from || name.startsWith(from+'.') || name.includes(from)) name = name.replace(from, to); }
+                if (name === t.name) return t;
+                const c:any = (t as any).clone();
+                c.name = name;
+                return c;
+              });
+              return new THREE.AnimationClip(clip.name, clip.duration, tracks);
+            };
+            const original: THREE.AnimationClip[] = ((group.userData as any).originalClips || []) as any;
+            const clips = original.map(remapClip);
+            mixer.stopAllAction();
+            (group.userData as any).animationActions = {};
+            const clipNames = clips.map((c) => c.name || 'clip');
+            (group.userData as any).animationClips = clipNames;
+            if (cur && !Array.isArray(cur.animationClips)) (cur as any).animationClips = clipNames;
+            if (cur) (cur as any).animationBones = (group.userData as any).animationBoneNames || (cur as any).animationBones || [];
+            const wanted = cur?.clipName;
+            const pick = clips.find((c) => c.name === wanted) || clips[0];
+            clips.forEach((clip) => {
+              const action = mixer.clipAction(clip);
+              (group.userData as any).animationActions[clip.name || 'clip'] = action;
+              if (clip === pick) action.play();
+            });
+            mixer.timeScale = Number(cur?.animationSpeed ?? 1) || 1;
+          };
+          (group.userData as any).applyAnimationRemap = applyClips;
+          applyClips();
           modelMixers.set(prop.id, mixer);
-          (group.userData as any).animationClips = gltf.animations.map((c) => c.name || 'clip');
         }
       }, (evt) => {
         if (evt?.total) {
@@ -475,8 +519,33 @@ export async function mountStudio(root: HTMLElement) {
     }
     const geo = prop.kind === 'sphere' ? new THREE.SphereGeometry(0.4, 24, 16)
       : prop.kind === 'cone' ? new THREE.ConeGeometry(0.35, 0.8, 20)
+      : prop.kind === 'capsule' ? new THREE.CapsuleGeometry(0.28, 0.5, 8, 16)
+      : prop.kind === 'plane' ? new THREE.PlaneGeometry(1, 1)
       : new THREE.BoxGeometry(0.7, 0.7, 0.7);
-    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5, metalness: 0.2 });
+    const mat = new THREE.MeshStandardMaterial({ color: prop.color, roughness: 0.5, metalness: 0.2, side: prop.kind === 'plane' ? THREE.DoubleSide : THREE.FrontSide });
+    const instances = (prop as any).instances as any[] | undefined;
+    if ((prop as any).instanced && Array.isArray(instances) && instances.length > 0) {
+      const mesh = new THREE.InstancedMesh(geo, mat, instances.length);
+      mesh.name = prop.id;
+      mesh.userData.propId = prop.id;
+      mesh.position.set(...prop.transform.position);
+      mesh.rotation.set(...prop.transform.rotation);
+      mesh.scale.set(1, 1, 1);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < instances.length; i++) {
+        const inst = instances[i];
+        dummy.position.set(inst.position?.[0] ?? 0, inst.position?.[1] ?? 0, inst.position?.[2] ?? 0);
+        dummy.rotation.set(inst.rotation?.[0] ?? 0, inst.rotation?.[1] ?? 0, inst.rotation?.[2] ?? 0);
+        const s = inst.scale || [1,1,1];
+        dummy.scale.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      return mesh as unknown as THREE.Mesh;
+    }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = prop.id;
     mesh.userData.propId = prop.id;
@@ -500,6 +569,17 @@ export async function mountStudio(root: HTMLElement) {
     }
     for (const p of props) {
       let obj = propObjects.get(p.id);
+      const wantInstanced = !!(p as any).instanced && Array.isArray((p as any).instances) && (p as any).instances.length > 0 && p.kind !== 'model';
+      const isInstanced = !!(obj as any)?.isInstancedMesh;
+      const wantCount = wantInstanced ? ((p as any).instances?.length || 1) : 0;
+      const hasCount = isInstanced ? (obj as any).count : 0;
+      if (obj && ((wantInstanced && !isInstanced) || (!wantInstanced && isInstanced) || (wantInstanced && isInstanced && hasCount !== wantCount))) {
+        propsGroup.remove(obj);
+        (obj as any).geometry?.dispose?.();
+        const m = (obj as any).material; if (m) (Array.isArray(m) ? m : [m]).forEach((x:any)=>x.dispose?.());
+        propObjects.delete(p.id);
+        obj = undefined;
+      }
       if (!obj) { obj = makePropMesh(p); propObjects.set(p.id, obj); propsGroup.add(obj); }
       // sync material/name (transform is driven by animation pose)
       if ((obj as any).material?.color) (obj as any).material.color.set(p.color);
@@ -551,10 +631,11 @@ export async function mountStudio(root: HTMLElement) {
     return { joint, uv: hit.uv.clone() };
   }
 
-  let terrainMode: 'off'|'raise'|'lower'|'smooth'|'paint-grass'|'paint-dirt'|'paint-rock' = 'off';
+  let terrainMode: 'off'|'raise'|'lower'|'smooth'|'flatten'|'paint-grass'|'paint-dirt'|'paint-rock' = 'off';
   let terrainBrush = { size: 1.5, strength: 0.35 };
   let terrainSculpting = false;
   let terrainStroke: { heights: number[]; paint: number[] } | null = null;
+  let terrainFlattenTarget = 0;
   const onTerrainMode = (e: any) => { terrainMode = e.detail?.mode || 'off'; if (terrainMode === 'off') { terrainSculpting = false; rig.controls.enabled = true; } };
   const onTerrainBrush = (e: any) => { if (e.detail?.size != null) terrainBrush.size = Number(e.detail.size); if (e.detail?.strength != null) terrainBrush.strength = Number(e.detail.strength); };
   window.addEventListener('studio:terrain-mode', onTerrainMode);
@@ -592,6 +673,8 @@ export async function mountStudio(root: HTMLElement) {
           for (let oz=-1;oz<=1;oz++) for (let ox=-1;ox<=1;ox++) { const nx=x+ox,nz=z+oz; if(nx>=0&&nx<=res&&nz>=0&&nz<=res){ sum+=heights[nz*(res+1)+nx]||0; count++; } }
           const avg = sum/Math.max(1,count);
           heights[idx] = (heights[idx]||0) + (avg - (heights[idx]||0)) * terrainBrush.strength * 0.2 * wgt;
+        } else if (terrainMode === 'flatten') {
+          heights[idx] = (heights[idx]||0) + (terrainFlattenTarget - (heights[idx]||0)) * terrainBrush.strength * 0.25 * wgt;
         } else if (terrainMode.startsWith('paint-')) {
           const channel = terrainMode === 'paint-grass' ? 0 : terrainMode === 'paint-dirt' ? 1 : 2;
           for (let c=0;c<3;c++) paint[idx*3+c] = (paint[idx*3+c]||0) * (1 - terrainBrush.strength*0.15*wgt);
@@ -616,6 +699,24 @@ export async function mountStudio(root: HTMLElement) {
       pushHistory();
       terrainSculpting = true;
       terrainStroke = { heights: [...getState().terrain.heights], paint: [...getState().terrain.paint] };
+      if (terrainMode === 'flatten') {
+        const t = getState().terrain;
+        const rect = ctx.renderer.domElement.getBoundingClientRect();
+        pointer.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        raycaster.setFromCamera(pointer, ctx.camera);
+        const hits = raycaster.intersectObject(terrain.mesh, false);
+        if (hits.length) {
+          const local = terrain.mesh.worldToLocal(hits[0].point.clone());
+          const res = Math.max(8, Math.min(128, Math.floor(t.resolution || 64)));
+          const w = t.width || 20; const d = t.depth || 20;
+          const gx = Math.max(0, Math.min(res, Math.round(((local.x + w/2) / w) * res)));
+          const gz = Math.max(0, Math.min(res, Math.round(((local.z + d/2) / d) * res)));
+          const heights = t.heights.length === (res+1)*(res+1) ? t.heights : [];
+          terrainFlattenTarget = heights[gz*(res+1)+gx] || 0;
+        } else {
+          terrainFlattenTarget = 0;
+        }
+      }
       rig.controls.enabled = false;
       ctx.renderer.domElement.setPointerCapture(e.pointerId);
       sculptTerrainAt(e.clientX, e.clientY, false);
@@ -978,7 +1079,7 @@ export async function mountStudio(root: HTMLElement) {
   exportCancelBtn?.addEventListener('click', () => {
     if (!exporting) return;
     exportCancelRequested = true;
-    toast('Cancel requested…', 'info');
+    toast('Cancel requestedâ€¦', 'info');
   });
   paintPanel.querySelector('[data-paint-undo]')?.addEventListener('click', () => {
     const j = getState().selectedJoint; if (!j) return toast('Select a body part first');
@@ -1008,7 +1109,14 @@ export async function mountStudio(root: HTMLElement) {
       <div class="axis-grid" style="margin-bottom:8px;"><label>W x H</label><input type="number" min="64" max="4096" step="1" data-exp-w /><input type="number" min="64" max="4096" step="1" data-exp-h /></div>
       <div class="axis-grid" style="margin-bottom:8px;"><label>FPS</label><input type="number" min="1" max="60" step="1" data-exp-fps /><span class="muted small">Seq/MP4</span></div>
       <label class="inline" style="margin-bottom:8px;"><input type="checkbox" data-exp-safe /> Safe frames overlay</label>
-      <div class="muted small" style="margin-bottom:8px;">PNG Sequence + MP4 use the timeline range. MP4 audio mux is best-effort (browser codec support).</div>
+      <div style="margin-top:8px;border-top:1px solid #26304a;padding-top:8px;">
+        <div class="muted small" style="margin-bottom:6px;">Motion blur (export only)</div>
+        <label class="inline" style="margin-bottom:8px;"><input type="checkbox" data-exp-mb /> Enable motion blur</label>
+        <div class="axis-grid" style="margin-bottom:8px;"><label>Samples</label><select data-exp-mb-samples><option value="4">4</option><option value="8">8</option><option value="16">16</option></select></div>
+        <div class="axis-grid" style="margin-bottom:8px;"><label>Shutter</label><input type="number" min="1" max="360" step="1" data-exp-mb-shutter /><span class="muted small">deg</span></div>
+      </div>
+      <div class="muted small" style="margin-bottom:8px;" data-exp-estimate>Estimated time: --</div>
+      <div class="muted small" style="margin-bottom:8px;">PNG Sequence + MP4 use the timeline range. MP4 audio mux is best-effort (browser codec support). Motion blur uses temporal accumulation (float/half-float fallback).</div>
       <div class="controls wrap">
         <button class="ghost small" data-exp-png>PNG</button>
         <button class="ghost small" data-exp-seq>Sequence</button>
@@ -1023,6 +1131,10 @@ export async function mountStudio(root: HTMLElement) {
   const expH = exportPanel.querySelector<HTMLInputElement>('[data-exp-h]')!;
   const expFps = exportPanel.querySelector<HTMLInputElement>('[data-exp-fps]')!;
   const expSafe = exportPanel.querySelector<HTMLInputElement>('[data-exp-safe]')!;
+  const expMb = exportPanel.querySelector<HTMLInputElement>('[data-exp-mb]')!;
+  const expMbSamples = exportPanel.querySelector<HTMLSelectElement>('[data-exp-mb-samples]')!;
+  const expMbShutter = exportPanel.querySelector<HTMLInputElement>('[data-exp-mb-shutter]')!;
+  const expEstimate = exportPanel.querySelector<HTMLElement>('[data-exp-estimate]')!;
   const applyExpPreset = (preset: string) => {
     const aspect = getState().settings.renderAspect || '16:9';
     const ratio = aspect === '4:3' ? 4/3 : aspect === '1:1' ? 1 : aspect === '2.39:1' ? 2.39 : 16/9;
@@ -1036,6 +1148,9 @@ export async function mountStudio(root: HTMLElement) {
   expH.addEventListener('input', () => setState({ settings: { ...getState().settings, exportPreset:'custom', exportHeight: Math.max(64, Math.min(4096, Number(expH.value)||1080)) }, dirty: true }));
   expFps.addEventListener('input', () => setState({ settings: { ...getState().settings, fps: Math.max(1, Math.min(60, Number(expFps.value)||30)) }, dirty: true }));
   expSafe.addEventListener('change', () => { setState({ settings: { ...getState().settings, safeFramesEnabled: expSafe.checked }, dirty: true }); syncGuides(); });
+  expMb.addEventListener('change', () => { setState({ settings: { ...getState().settings, motionBlur: { ...getState().settings.motionBlur, enabled: expMb.checked } }, dirty: true }); });
+  expMbSamples.addEventListener('change', () => { const v = Number(expMbSamples.value); const samples = (v === 4 || v === 16 ? v : 8) as 4|8|16; setState({ settings: { ...getState().settings, motionBlur: { ...getState().settings.motionBlur, samples } }, dirty: true }); });
+  expMbShutter.addEventListener('change', () => { setState({ settings: { ...getState().settings, motionBlur: { ...getState().settings.motionBlur, shutter: Math.max(1, Math.min(360, Number(expMbShutter.value) || 180)) } }, dirty: true }); });
   exportPanel.querySelector('[data-exp-png]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-png"]') as HTMLButtonElement | null)?.click());
   exportPanel.querySelector('[data-exp-seq]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-seq"]') as HTMLButtonElement | null)?.click());
   exportPanel.querySelector('[data-exp-mp4]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-mp4"]') as HTMLButtonElement | null)?.click());
@@ -1047,6 +1162,14 @@ export async function mountStudio(root: HTMLElement) {
     if (document.activeElement !== expH) expH.value = String(st.exportHeight ?? 1080);
     if (document.activeElement !== expFps) expFps.value = String(st.fps ?? 30);
     expSafe.checked = !!st.safeFramesEnabled;
+    expMb.checked = !!st.motionBlur?.enabled;
+    if (document.activeElement !== expMbSamples) expMbSamples.value = String(st.motionBlur?.samples ?? 8);
+    if (document.activeElement !== expMbShutter) expMbShutter.value = String(st.motionBlur?.shutter ?? 180);
+    const rangeStart = Math.max(0, Math.min(getState().rangeStart ?? 0, getState().duration));
+    const rangeEnd = Math.max(rangeStart, Math.min(getState().rangeEnd ?? getState().duration, getState().duration));
+    const frames = Math.max(1, Math.round((rangeEnd - rangeStart) * Math.max(1, st.fps || 30)));
+    const mbMul = st.motionBlur?.enabled ? (st.motionBlur.samples || 8) : 1;
+    expEstimate.textContent = `Estimated time: render 1 frame to measure (~${frames} frames x ${mbMul} sample${mbMul === 1 ? '' : 's'})`;
   };
 
   const updateTimeline = mountTimelineBar(overlay, { getWaveform: () => audioWaveform });
@@ -1059,6 +1182,7 @@ export async function mountStudio(root: HTMLElement) {
   const physicsPanel = mountPhysicsPanel(overlay);
   const pluginPanel = mountPluginPanel(overlay);
   const collabPanel = mountCollabPanel(overlay);
+  const updateNodeGraph = mountNodeGraphPanel(overlay);
   const weightPaintPanel = mountWeightPaintPanel(overlay);
   const materialPanel = mountMaterialPanel(overlay);
   const cameraTimelinePanel = mountCameraTimelinePanel(overlay);
@@ -1299,7 +1423,7 @@ export async function mountStudio(root: HTMLElement) {
       if (h <= 2 && w > 1) kind = 1;
       else if (h >= 2 && w >= h * h) { kind = 2; size = h; }
       if (!kind) {
-        toast('LUT image must be a 1D strip (Nx1) or 3D cube strip (N²xN).', 'error');
+        toast('LUT image must be a 1D strip (Nx1) or 3D cube strip (NÂ²xN).', 'error');
         tex.dispose();
         lutKind = 0;
       } else {
@@ -1390,37 +1514,83 @@ export async function mountStudio(root: HTMLElement) {
       maps.forEach((t) => { t.repeat.set(sx, sy); t.offset.set(ox, oy); t.rotation = rot; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
       mat.needsUpdate = true;
     });
+    // Simple weather wetness response (Phase 6)
+    const wth = s.environment?.weather || 'clear';
+    if (wth === 'rain' || wth === 'snow') {
+      figure.root.traverse((obj: any) => {
+        if (!obj.isMesh || !obj.material) return;
+        const mat = obj.material as THREE.MeshStandardMaterial;
+        if (wth === 'rain') { mat.roughness = Math.min(1, (mat.roughness ?? 0.5) * 0.45); mat.metalness = Math.min(1, (mat.metalness ?? 0.1) + 0.05); mat.color.multiplyScalar(0.85); }
+        if (wth === 'snow') { mat.roughness = Math.min(1, (mat.roughness ?? 0.5) * 0.8); }
+        mat.needsUpdate = true;
+      });
+    }
     paintSystem.setBaseColor(s.figure.color);
     lighting.apply(s.lights);
-    ctx.renderer.toneMappingExposure = s.exposure ?? 1;
-    ctx.scene.environmentIntensity = s.environment?.hdriIntensity ?? 1;
+    // Phase 6: time-of-day sun/sky and weather presets (minimal but visible).
+    const tod = Math.max(0, Math.min(24, Number(s.environment?.timeOfDay ?? 12)));
+    const weather = s.environment?.weather || 'clear';
+    const wind = Math.max(0, Math.min(3, Number(s.environment?.wind ?? 0.2)));
+    const sunT = (tod / 24) * Math.PI * 2 - Math.PI / 2;
+    const sunY = Math.sin(sunT);
+    const sunX = Math.cos(sunT);
+    const day = Math.max(0, Math.min(1, sunY * 1.15 + 0.15));
+    const dusk = Math.max(0, 1 - Math.abs(tod - 18) / 2) * Math.max(0, Math.min(1, (sunY + 0.2) * 2));
+    const dawn = Math.max(0, 1 - Math.abs(tod - 6) / 2) * Math.max(0, Math.min(1, (sunY + 0.2) * 2));
+    const warm = Math.max(dawn, dusk);
+    if ((lighting as any).key) {
+      (lighting as any).key.position.set(sunX * 10, Math.max(0.5, sunY * 10), 4);
+      (lighting as any).key.intensity = (s.lights.key.intensity ?? 2.1) * (0.15 + day * 1.0);
+      (lighting as any).key.color.setHSL(0.08 + warm * 0.02, 0.25 + warm * 0.35, 0.55 + day * 0.35);
+    }
+    if ((lighting as any).fill) (lighting as any).fill.intensity = (s.lights.fill.intensity ?? 0.9) * (0.25 + day * 0.8);
+    if ((lighting as any).rim) (lighting as any).rim.intensity = (s.lights.rim.intensity ?? 1.2) * (0.15 + (1-day) * 0.7 + day * 0.35);
+    if ((lighting as any).ambient) (lighting as any).ambient.intensity = (s.lights.ambient.intensity ?? 0.35) * (0.35 + day * 0.9);
+    const sky = new THREE.Color().setHSL(0.6 - warm * 0.08, weather === 'dust' ? 0.2 : 0.55, 0.05 + day * 0.52);
+    if (weather === 'dust') sky.setHSL(0.08, 0.25, 0.35 + day * 0.2);
+    if (weather === 'rain') sky.lerp(new THREE.Color('#6f7b8a'), 0.35);
+    if (weather === 'snow') sky.lerp(new THREE.Color('#cfd8e6'), 0.35);
+    if (weather === 'fog') sky.lerp(new THREE.Color('#9aa6b8'), 0.25);
+    if (!(s.environment?.hdriEnabled && s.environment?.hdriAsBackground && ctx.scene.environment)) {
+      ctx.scene.background = sky;
+    }
+    ctx.renderer.toneMappingExposure = (s.exposure ?? 1) * (0.45 + day * 0.7) * (weather === 'rain' ? 0.85 : weather === 'dust' ? 0.9 : 1);
+    ctx.scene.environmentIntensity = (s.environment?.hdriIntensity ?? 1) * (0.3 + day * 0.9);
     void syncHdri(s);
     void syncGrade(s);
-    // fog
+    // fog (manual settings win; weather provides defaults)
     if (s.fog?.enabled) {
       if (s.fog.mode === 'exp2') ctx.scene.fog = new THREE.FogExp2(s.fog.color || s.background, s.fog.density ?? 0.02);
       else ctx.scene.fog = new THREE.Fog(s.fog.color || s.background, s.fog.near ?? 8, s.fog.far ?? 35);
+    } else if (weather === 'rain') {
+      ctx.scene.fog = new THREE.FogExp2('#6a7484', 0.03);
+    } else if (weather === 'dust') {
+      ctx.scene.fog = new THREE.FogExp2('#9a8768', 0.025);
+    } else if (weather === 'snow') {
+      ctx.scene.fog = new THREE.Fog('#d7dde8', 12, 45);
+    } else if (weather === 'fog') {
+      ctx.scene.fog = new THREE.FogExp2('#9aa6b8', 0.035);
     } else {
       ctx.scene.fog = null;
     }
     // quality preset
     const q = s.quality || 'high';
     if (s.adaptiveQuality === false) adaptiveScale = 1;
-    ctx.renderer.setPixelRatio(effectivePixelRatio(q));
-    const shadowsOn = s.shadowsEnabled !== false && q !== 'low' && !perfFxDisabled();
+    if (!exporting) ctx.renderer.setPixelRatio(effectivePixelRatio(q));
+    const shadowsOn = s.shadowsEnabled !== false && q !== 'low' && (!perfFxDisabled() || exporting);
     if (!exporting) grid.visible = s.gridVisible !== false;
     ctx.renderer.shadowMap.enabled = shadowsOn;
     lighting.applyShadows(shadowsOn, q === 'high' ? (s.shadowMapSize ?? 2048) : q === 'medium' ? Math.min(1024, s.shadowMapSize ?? 1024) : 512, s.shadowBias ?? -0.0005);
     // post
-    const postFxAllowed = q !== 'low' && !perfFxDisabled();
+    const postFxAllowed = q !== 'low' && (!perfFxDisabled() || exporting);
     if (bloomPass) {
-      bloomPass.enabled = !!s.post?.bloomEnabled && postFxAllowed && !exporting;
+      bloomPass.enabled = !!s.post?.bloomEnabled && postFxAllowed;
       bloomPass.strength = s.post?.bloomStrength ?? 0.35;
       bloomPass.radius = s.post?.bloomRadius ?? 0.4;
       bloomPass.threshold = s.post?.bloomThreshold ?? 0.85;
     }
     if (bokehPass) {
-      bokehPass.enabled = !!s.post?.dofEnabled && postFxAllowed && !exporting;
+      bokehPass.enabled = !!s.post?.dofEnabled && postFxAllowed;
       const u = (bokehPass as any).uniforms;
       if (u?.focus) u.focus.value = s.post?.dofFocus ?? 8;
       if (u?.aperture) u.aperture.value = s.post?.dofAperture ?? 0.00008;
@@ -1639,6 +1809,108 @@ export async function mountStudio(root: HTMLElement) {
     water.sync(getState().water);
   }
 
+  function applyAgents() {
+    const agents = (((getState() as any).agents) || []) as any[];
+    if (!agents.length) return;
+    const paths = getState().paths || [];
+    for (const a of agents) {
+      if (a.enabled === false) continue;
+      const obj = a.propId ? propObjects.get(a.propId) : null;
+      if (!obj) continue;
+      if (a.behavior === 'path' && a.pathId) {
+        const path = paths.find((p:any)=>p.id===a.pathId);
+        if (!path || path.points.length < 2) continue;
+        const curve = new THREE.CatmullRomCurve3(path.points.map((pt:any)=>new THREE.Vector3(pt[0],pt[1],pt[2])), !!path.closed, 'catmullrom', 0.5);
+        const speed = Number(a.speed ?? 1);
+        const offset = Number((a as any).pathOffset ?? 0);
+        const t = (((getState().currentTime * speed * 0.1) + offset) % 1 + 1) % 1;
+        const p = curve.getPointAt(Math.max(0, Math.min(1, t)));
+        obj.position.set(p.x,p.y,p.z);
+        obj.updateMatrixWorld(true);
+      } else if (a.behavior === 'wander') {
+        const seed = Number(a.seed ?? 1);
+        const speed = Number(a.speed ?? 1) * 0.3;
+        const t = getState().currentTime * speed + seed * 0.01;
+        const r = 1.5 + (seed % 10) * 0.15;
+        obj.position.set(Math.cos(t) * r, obj.position.y, Math.sin(t*1.2) * r);
+        obj.rotation.y = -t * 1.2 + Math.PI/2;
+        obj.updateMatrixWorld(true);
+      } // idle: no-op
+    }
+  }
+
+  function syncModelAnimations() {
+    for (const prop of getState().props as any[]) {
+      if (prop.kind !== 'model') continue;
+      const obj: any = propObjects.get(prop.id);
+      const mixer = modelMixers.get(prop.id);
+      if (!obj || !mixer) continue;
+      const actions = obj.userData?.animationActions || {};
+      const names = Object.keys(actions);
+      if (!names.length) continue;
+      const wanted = prop.clipName && actions[prop.clipName] ? prop.clipName : names[0];
+      for (const name of names) {
+        const action = actions[name];
+        const shouldPlay = name === wanted;
+        if (shouldPlay) { if (!action.isRunning()) action.play(); }
+        else { if (action.isRunning()) action.stop(); }
+      }
+      mixer.timeScale = Number(prop.animationSpeed ?? 1) || 1;
+    }
+  }
+
+  function syncParticles() {
+    const baseEmitters = (((getState() as any).particles || []) as any[]).filter(Boolean);
+    const weather = getState().settings.environment?.weather || 'clear';
+    const wind = getState().settings.environment?.wind ?? 0.2;
+    const extra: any[] = [];
+    if (weather === 'rain') {
+      extra.push({ id:'__weather_rain', name:'Weather: Rain', enabled:true, preset:'pour', seed:101, rate:220, burst:0, lifetime:1.2, speed:8, spread:0.2, gravity:[-wind*0.8,-12,0], drag:0.02, size:0.03, color:'#a9c7ff', opacity:0.45, position:[0,8,0], direction:[-0.15,-1,0], parentPropId:null, worldSpace:true, startTime:0, endTime:Math.max(1,getState().duration) });
+    } else if (weather === 'snow') {
+      extra.push({ id:'__weather_snow', name:'Weather: Snow', enabled:true, preset:'dust', seed:102, rate:140, burst:0, lifetime:5, speed:0.8, spread:1.2, gravity:[wind*0.2,-0.6,0], drag:0.2, size:0.05, color:'#ffffff', opacity:0.75, position:[0,8,0], direction:[0,-1,0], parentPropId:null, worldSpace:true, startTime:0, endTime:Math.max(1,getState().duration) });
+    } else if (weather === 'dust') {
+      extra.push({ id:'__weather_dust', name:'Weather: Dust', enabled:true, preset:'dust', seed:103, rate:120, burst:0, lifetime:3.5, speed:1.8+wind, spread:0.8, gravity:[0,-0.15,0], drag:0.08, size:0.07, color:'#c8a97a', opacity:0.25, position:[-4,1.5,0], direction:[1,0.05,0], parentPropId:null, worldSpace:true, startTime:0, endTime:Math.max(1,getState().duration) });
+    }
+    const emitters = [...baseEmitters.filter((p:any)=>!String(p.id||'').startsWith('__weather_')), ...extra];
+    const getParent = (propId: string) => { const obj = propObjects.get(propId); if (!obj) return null; const v = new THREE.Vector3(); obj.getWorldPosition(v); return v; };
+    particles.sync(emitters, getParent);
+    particles.update(getState().currentTime, emitters, getParent);
+  }
+
+  let pathGroup: THREE.Group | null = null;
+  function syncPaths() {
+    if (pathGroup) {
+      ctx.scene.remove(pathGroup);
+      pathGroup.traverse((obj: any) => { obj.geometry?.dispose?.(); if (Array.isArray(obj.material)) obj.material.forEach((m:any)=>m.dispose?.()); else obj.material?.dispose?.(); });
+      pathGroup = null;
+    }
+    const paths = getState().paths || [];
+    if (!paths.length) return;
+    pathGroup = new THREE.Group();
+    pathGroup.name = 'paths';
+    for (const p of paths) {
+      if (p.visible === false || p.points.length < 2) continue;
+      const pts = p.points.map((pt) => new THREE.Vector3(pt[0], pt[1], pt[2]));
+      const curve = new THREE.CatmullRomCurve3(pts, !!p.closed, 'catmullrom', 0.5);
+      const samples = Math.max(32, pts.length * 24);
+      const linePts = curve.getPoints(samples);
+      const geo = new THREE.BufferGeometry().setFromPoints(linePts);
+      const mat = new THREE.LineBasicMaterial({ color: 0xffcc66, transparent: true, opacity: 0.9 });
+      const line = new THREE.Line(geo, mat);
+      line.userData.pathId = p.id;
+      pathGroup.add(line);
+      for (let i = 0; i < p.points.length; i++) {
+        const [x,y,z] = p.points[i];
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffaa33 }));
+        m.position.set(x,y,z);
+        m.userData.pathId = p.id;
+        m.userData.pathPointIndex = i;
+        pathGroup.add(m);
+      }
+    }
+    ctx.scene.add(pathGroup);
+  }
+
   function syncPropLods() {
     const camPos = ctx.camera.position;
     for (const obj of propObjects.values()) {
@@ -1834,6 +2106,38 @@ export async function mountStudio(root: HTMLElement) {
           p.updateMatrixWorld(true);
         }
       }
+
+      if (c.type === 'follow-path' && c.propId && c.pathId) {
+        const obj = propObjects.get(c.propId);
+        const path = (getState().paths || []).find((p) => p.id === c.pathId);
+        if (!obj || !path || path.points.length < 2) continue;
+        const curve = new THREE.CatmullRomCurve3(path.points.map((pt) => new THREE.Vector3(pt[0], pt[1], pt[2])), !!path.closed, 'catmullrom', 0.5);
+        const total = Math.max(0.0001, curve.getLength());
+        const speed = Number(c.speed ?? 1);
+        const t0 = (getState().currentTime + Number(c.pathOffset ?? 0)) * speed;
+        let dist = t0;
+        const mode = c.loopMode || 'loop';
+        if (mode === 'once') dist = Math.max(0, Math.min(total, t0));
+        else if (mode === 'loop') dist = ((t0 % total) + total) % total;
+        else {
+          const span = total * 2;
+          let m = ((t0 % span) + span) % span;
+          if (m > total) m = span - m;
+          dist = Math.max(0, Math.min(total, m));
+        }
+        const u = Math.max(0, Math.min(1, dist / total));
+        const pos = curve.getPointAt(u);
+        const influence = Math.max(0, Math.min(1, c.influence ?? 1));
+        obj.position.lerp(pos, influence);
+        if (c.alignToTangent) {
+          const tangent = curve.getTangentAt(Math.min(0.999, Math.max(0.001, u))).normalize();
+          const up = new THREE.Vector3(...(c.upAxis || [0, 1, 0])).normalize();
+          const m = new THREE.Matrix4().lookAt(new THREE.Vector3(0, 0, 0), tangent, up);
+          const q = new THREE.Quaternion().setFromRotationMatrix(m);
+          obj.quaternion.slerp(q, influence);
+        }
+        obj.updateMatrixWorld(true);
+      }
     }
   }
 
@@ -1917,6 +2221,7 @@ export async function mountStudio(root: HTMLElement) {
     updateHierarchy();
     updateScenePanel();
     updateGraph();
+    updateNodeGraph();
     nlaPanel.render();
     physicsPanel.render();
     pluginPanel.render();
@@ -1939,6 +2244,8 @@ export async function mountStudio(root: HTMLElement) {
     syncFigureTerrainPlacement();
     syncFoliage();
     syncWater();
+    syncPaths();
+    syncParticles();
     syncShoreline();
     syncPropLods();
     applySceneConstraints();
@@ -2044,6 +2351,43 @@ export async function mountStudio(root: HTMLElement) {
       ctx.camera.translateY(jitterY * amp);
     }
   }
+  function applyPropertyTracksAt(time: number) {
+    const tracks = ((getState() as any).tracks || []) as Array<{ target: string; property: string }>;
+    if (!tracks.length) return;
+    for (const tr of tracks) {
+      const v = samplePropertyTrackValue(tr.target, tr.property, time);
+      if (v == null || !Number.isFinite(v)) continue;
+      if (tr.target === 'light.key') {
+        if (tr.property === 'intensity') lighting.key.intensity = v;
+        if (tr.property === 'x') lighting.key.position.x = v;
+        if (tr.property === 'y') lighting.key.position.y = v;
+        if (tr.property === 'z') lighting.key.position.z = v;
+      } else if (tr.target === 'light.fill') {
+        if (tr.property === 'intensity') lighting.fill.intensity = v;
+      } else if (tr.target === 'light.rim') {
+        if (tr.property === 'intensity') lighting.rim.intensity = v;
+      } else if (tr.target === 'material.figure') {
+        const mats = Object.values(figure.meshesByJoint).map((m: any) => m.material).filter(Boolean);
+        mats.forEach((mat: any) => {
+          if (tr.property === 'metalness') mat.metalness = v;
+          if (tr.property === 'roughness') mat.roughness = v;
+          if (tr.property === 'emissiveIntensity') mat.emissiveIntensity = v;
+          if (tr.property === 'opacity') { mat.opacity = v; mat.transparent = v < 1; }
+        });
+      } else if (tr.target === 'camera') {
+        if (tr.property === 'fov') { ctx.camera.fov = v; ctx.camera.updateProjectionMatrix(); }
+      } else if (tr.target.startsWith('prop:')) {
+        const propId = tr.target.slice(5);
+        const obj = propObjects.get(propId);
+        if (!obj) continue;
+        const [group, axis] = tr.property.split('.');
+        if (group === 'position' && (axis === 'x' || axis === 'y' || axis === 'z')) (obj.position as any)[axis] = v;
+        if (group === 'rotation' && (axis === 'x' || axis === 'y' || axis === 'z')) (obj.rotation as any)[axis] = v;
+        if (group === 'scale' && (axis === 'x' || axis === 'y' || axis === 'z')) (obj.scale as any)[axis] = v;
+      }
+    }
+  }
+
   function applyCameraFromState(force = false) {
     const s = getState();
     const cam: CameraSample | null = (window as any).__studioSampleCameraAt ? (window as any).__studioSampleCameraAt(s.currentTime) : sampleCameraAt(s.currentTime);
@@ -2084,24 +2428,202 @@ export async function mountStudio(root: HTMLElement) {
     water.setDepthTexture(waterDepthTarget.depthTexture, ctx.camera, size, true);
   }
 
-  const renderFrame = () => {
+  const blitScene = new THREE.Scene();
+  const blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const blitMat = new THREE.ShaderMaterial({
+    uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uScale: { value: 1 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+    fragmentShader: `uniform sampler2D tDiffuse; uniform float uScale; varying vec2 vUv; void main(){ gl_FragColor = texture2D(tDiffuse, vUv) * uScale; }`,
+    depthTest: false, depthWrite: false, toneMapped: false,
+  });
+  blitScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat));
+  const blitToTarget = (texture: THREE.Texture, target: THREE.WebGLRenderTarget | null, scale = 1, clear = true) => {
+    blitMat.uniforms.tDiffuse.value = texture;
+    blitMat.uniforms.uScale.value = scale;
+    ctx.renderer.setRenderTarget(target);
+    if (clear) ctx.renderer.clear();
+    ctx.renderer.render(blitScene, blitCam);
+  };
+
+  let mbSampleTarget: THREE.WebGLRenderTarget | null = null;
+  let mbAccumTarget: THREE.WebGLRenderTarget | null = null;
+  let mbAccumMat: THREE.ShaderMaterial | null = null;
+  let mbAccumScene: THREE.Scene | null = null;
+  let mbAccumCam: THREE.OrthographicCamera | null = null;
+  let mbType: string = 'none';
+  const ensureMotionBlurTargets = (w: number, h: number) => {
+    const sizeW = Math.max(1, Math.floor(w));
+    const sizeH = Math.max(1, Math.floor(h));
+    const gl = ctx.renderer.getContext?.();
+    const isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+    const hasFloat = !!ctx.renderer.extensions.get('EXT_color_buffer_float') || isWebGL2;
+    const hasHalf = isWebGL2 || !!ctx.renderer.extensions.get('EXT_color_buffer_half_float');
+    let type: THREE.TextureDataType = THREE.UnsignedByteType;
+    let typeName = 'uint8';
+    if (hasFloat) { type = THREE.FloatType; typeName = 'float'; }
+    else if (hasHalf) { type = (THREE as any).HalfFloatType || THREE.UnsignedByteType; typeName = (THREE as any).HalfFloatType ? 'half-float' : 'uint8'; }
+    const mk = () => new THREE.WebGLRenderTarget(sizeW, sizeH, {
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat, type, depthBuffer: true, stencilBuffer: false,
+    });
+    const needsNew = !mbSampleTarget || !mbAccumTarget || mbSampleTarget.width !== sizeW || mbSampleTarget.height !== sizeH || mbType !== typeName;
+    if (needsNew) {
+      mbSampleTarget?.dispose(); mbAccumTarget?.dispose();
+      mbSampleTarget = mk(); mbAccumTarget = mk();
+      mbType = typeName;
+    }
+    if (!mbAccumMat) {
+      mbAccumMat = new THREE.ShaderMaterial({
+        uniforms: { tDiffuse: { value: null as THREE.Texture | null }, uWeight: { value: 1 } },
+        vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+        fragmentShader: `uniform sampler2D tDiffuse; uniform float uWeight; varying vec2 vUv; void main(){ vec4 c=texture2D(tDiffuse,vUv); gl_FragColor=vec4(c.rgb*uWeight,c.a*uWeight); }`,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation,
+        depthTest: false, depthWrite: false, transparent: false, toneMapped: false,
+      });
+      mbAccumScene = new THREE.Scene();
+      mbAccumCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      mbAccumScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mbAccumMat));
+    }
+    return { sample: mbSampleTarget!, accum: mbAccumTarget!, typeName };
+  };
+
+  const renderFrame = (target: THREE.WebGLRenderTarget | null = null) => {
+    applyPropertyTracksAt(getState().currentTime);
+    syncParticles();
+    // Phase 5 node graph (minimal evaluator)
+    const stGraph = (getState() as any).graph;
+    if (stGraph && Array.isArray(stGraph.nodes) && stGraph.nodes.length) {
+      evaluateNodeGraph(stGraph, {
+        time: getState().currentTime,
+        frame: Math.round(getState().currentTime * Math.max(1, getState().settings.fps || 30)),
+        fps: Math.max(1, getState().settings.fps || 30),
+        getPropPosition: (id: string) => { const o = propObjects.get(id); return o ? [o.position.x, o.position.y, o.position.z] : null; },
+        setPropPosition: (id: string, pos: [number,number,number]) => { const o = propObjects.get(id); if (o) { o.position.set(pos[0], pos[1], pos[2]); o.updateMatrixWorld(true); } },
+        getPropTransform: (id: string) => { const o = propObjects.get(id); return o ? { position:[o.position.x,o.position.y,o.position.z], rotation:[o.rotation.x,o.rotation.y,o.rotation.z], scale:[o.scale.x,o.scale.y,o.scale.z] } : null; },
+        setPropTransform: (id: string, t: any) => { const o = propObjects.get(id); if (!o) return; if (t.position) o.position.set(t.position[0],t.position[1],t.position[2]); if (t.rotation) o.rotation.set(t.rotation[0],t.rotation[1],t.rotation[2]); if (t.scale) o.scale.set(t.scale[0],t.scale[1],t.scale[2]); o.updateMatrixWorld(true); },
+        setLightIntensity: (name: 'key'|'fill'|'rim', v: number) => { const l: any = (lighting as any)[name]; if (l) l.intensity = v; },
+        setMaterial: (patch: Record<string, number>) => {
+          const fig: any = getState().settings.figure || {};
+          const next = { ...fig, ...patch };
+          // apply to figure meshes live
+          figure.root.traverse((obj: any) => { if (!obj.isMesh || !obj.material) return; const m = obj.material; if (typeof next.metalness==='number') m.metalness = next.metalness; if (typeof next.roughness==='number') m.roughness = next.roughness; if (typeof next.emissiveIntensity==='number') m.emissiveIntensity = next.emissiveIntensity; m.needsUpdate = true; });
+        },
+        setPropVisible: (id: string, visible: boolean) => { const o = propObjects.get(id); if (o) o.visible = visible; },
+        setExposure: (v: number) => { ctx.renderer.toneMappingExposure = v; },
+        sampleTrack: (target: string, property: string, time: number) => samplePropertyTrackValue(target, property, time),
+        samplePath: (pathId: string, t: number) => {
+          const path = (getState().paths || []).find((p:any)=>p.id===pathId);
+          if (!path || path.points.length < 2) return null;
+          const curve = new THREE.CatmullRomCurve3(path.points.map((pt:any)=>new THREE.Vector3(pt[0],pt[1],pt[2])), !!path.closed, 'catmullrom', 0.5);
+          const u = Math.max(0, Math.min(1, t));
+          const p = curve.getPointAt(u);
+          return [p.x,p.y,p.z];
+        },
+        setCameraFov: (v:number) => { ctx.camera.fov = v; ctx.camera.updateProjectionMatrix(); },
+      } as any);
+    }
+    applySceneConstraints();
+    applyAgents();
     const settings = getState().settings;
     const post = settings.post;
     const grade = settings.grade;
-    const postFxAllowed = settings.quality !== 'low' && !perfFxDisabled();
+    const postFxAllowed = settings.quality !== 'low' && (!perfFxDisabled() || exporting);
+    const prevTarget = ctx.renderer.getRenderTarget();
     if (composer) {
-      if (bloomPass) bloomPass.enabled = !!post?.bloomEnabled && postFxAllowed && !exporting;
-      if (bokehPass) bokehPass.enabled = !!post?.dofEnabled && postFxAllowed && !exporting;
+      // Export parity: keep DOF/bloom/grade the same as viewport when enabled.
+      if (bloomPass) bloomPass.enabled = !!post?.bloomEnabled && postFxAllowed;
+      if (bokehPass) bokehPass.enabled = !!post?.dofEnabled && postFxAllowed;
       if (gradePass) gradePass.enabled = !!grade?.enabled && postFxAllowed;
     }
+    // Depth prepass for water reads the active color/depth target; when rendering to an offscreen
+    // accumulation target we render depth from the main scene directly.
     renderWaterDepthPass();
-    const postOn = (!!(post?.bloomEnabled || post?.dofEnabled) && !exporting || !!grade?.enabled) && postFxAllowed && !!composer;
-    if (postOn) {
-      composer!.render();
+    const postOn = ((!!(post?.bloomEnabled || post?.dofEnabled) || !!grade?.enabled) && postFxAllowed && !!composer);
+    if (postOn && composer) {
+      if (target) {
+        // Render composer to its internal buffer, then blit into requested target.
+        composer.renderToScreen = false;
+        composer.render();
+        const outTex = (composer as any).writeBuffer?.texture || (composer as any).readBuffer?.texture;
+        if (outTex) blitToTarget(outTex, target, 1, true);
+        else {
+          // Fallback: direct render if composer output unavailable.
+          ctx.renderer.setRenderTarget(target);
+          ctx.renderer.clear();
+          ctx.renderer.render(ctx.scene, ctx.camera);
+        }
+        composer.renderToScreen = true;
+      } else {
+        composer.renderToScreen = true;
+        composer.render();
+      }
     } else {
+      ctx.renderer.setRenderTarget(target);
+      if (target) ctx.renderer.clear();
       ctx.renderer.render(ctx.scene, ctx.camera);
     }
+    ctx.renderer.setRenderTarget(prevTarget);
   };
+
+  async function renderExportFrameWithMotionBlur(
+    baseTime: number,
+    fps: number,
+    applyAtTime: (t: number) => void | Promise<void>,
+  ) {
+    const s = getState().settings;
+    const mb = s.motionBlur;
+    const requested = !!mb?.enabled && (mb.samples ?? 8) > 1 && (mb.shutter ?? 180) > 0;
+    const enabled = requested && !ctx.isWebGPU; // accumulation path is WebGL-only
+    const samples = enabled ? (mb.samples === 4 || mb.samples === 16 ? mb.samples : 8) : 1;
+    const shutter = Math.max(0, Math.min(360, Number(mb?.shutter ?? 180)));
+    if (!enabled || samples <= 1 || shutter <= 0) {
+      if (requested && ctx.isWebGPU) toast('Motion blur fallback: WebGPU accumulation not supported; exporting without blur', 'error');
+      await applyAtTime(baseTime);
+      renderFrame();
+      return { samplesUsed: 1, typeName: requested && ctx.isWebGPU ? 'webgpu-fallback' : 'direct' as const };
+    }
+    const size = new THREE.Vector2();
+    ctx.renderer.getDrawingBufferSize(size);
+    const { sample, accum, typeName } = ensureMotionBlurTargets(size.x, size.y);
+    const prevTarget = ctx.renderer.getRenderTarget();
+    const prevAutoClear = ctx.renderer.autoClear;
+    ctx.renderer.setRenderTarget(accum);
+    ctx.renderer.setClearColor(0x000000, 0);
+    ctx.renderer.clear(true, true, true);
+    const shutterSec = (shutter / 360) * (1 / Math.max(1, fps));
+    // Accumulate samples
+    if (mbAccumMat && mbAccumScene && mbAccumCam) {
+      mbAccumMat.blending = THREE.CustomBlending;
+      mbAccumMat.blendSrc = THREE.OneFactor;
+      mbAccumMat.blendDst = THREE.OneFactor;
+      mbAccumMat.blendEquation = THREE.AddEquation;
+      mbAccumMat.needsUpdate = true;
+    }
+    for (let i = 0; i < samples; i++) {
+      const offset = ((i + 0.5) / samples - 0.5) * shutterSec;
+      await applyAtTime(baseTime + offset);
+      renderFrame(sample);
+      if (mbAccumMat && mbAccumScene && mbAccumCam) {
+        mbAccumMat.uniforms.tDiffuse.value = sample.texture;
+        mbAccumMat.uniforms.uWeight.value = 1 / samples;
+        ctx.renderer.setRenderTarget(accum);
+        ctx.renderer.autoClear = false;
+        ctx.renderer.render(mbAccumScene, mbAccumCam);
+        ctx.renderer.autoClear = prevAutoClear;
+      }
+    }
+    // Present accumulated result to screen/canvas for capture.
+    ctx.renderer.setRenderTarget(null);
+    ctx.renderer.autoClear = true;
+    ctx.renderer.clear();
+    blitMat.uniforms.tDiffuse.value = accum.texture;
+    blitMat.uniforms.uScale.value = 1;
+    blitMat.blending = THREE.NoBlending;
+    blitMat.needsUpdate = true;
+    ctx.renderer.render(blitScene, blitCam);
+    ctx.renderer.setRenderTarget(prevTarget);
+    ctx.renderer.autoClear = prevAutoClear;
+    return { samplesUsed: samples, typeName };
+  }
 
   function getExportSize() {
     const s = getState().settings;
@@ -2165,11 +2687,17 @@ export async function mountStudio(root: HTMLElement) {
       physAcc = 0;
     }
     applyPropPoses(propObjects, getState().currentTime);
-    modelMixers.forEach((mixer) => mixer.update(dt));
+    syncModelAnimations();
+    modelMixers.forEach((mixer, id) => {
+      const p = getState().props.find((pp:any)=>pp.id===id) as any;
+      if (p && typeof p.animationSpeed === 'number') mixer.timeScale = p.animationSpeed;
+      mixer.update(dt);
+    });
     applyCameraFromState(false);
-    updateFoliageBillboards(foliageGroup, ctx.camera.position);
+    updateFoliageBillboards(foliageGroup, ctx.camera.position, getState().currentTime, getState().settings.environment?.wind ?? 0.2);
     syncPropLods();
     applySceneConstraints();
+    applyAgents();
     syncAudio(s);
     syncSelectionRing();
     syncSkinnedFigure();
@@ -2273,6 +2801,17 @@ export async function mountStudio(root: HTMLElement) {
     el.style.display = show ? '' : 'none';
     if (show) Object.assign(el.style, { top:'68px', right:'350px', left:'auto', bottom:'auto' });
   });
+  const nodesBtn = document.createElement('button');
+  nodesBtn.className = 'ghost small';
+  nodesBtn.textContent = 'Nodes';
+  nodesBtn.title = 'Node graph editor';
+  nodesBtn.addEventListener('click', () => {
+    const el = overlay.querySelector<HTMLElement>('.node-graph-panel');
+    if (!el) return;
+    const show = el.style.display === 'none';
+    el.style.display = show ? '' : 'none';
+  });
+  topbar.querySelector('[data-action="toggle-graph"]')?.insertAdjacentElement('afterend', nodesBtn);
   topbar.querySelector('[data-action="toggle-nla"]')?.addEventListener('click', () => setState({ nlaPanelVisible: !getState().nlaPanelVisible }));
   topbar.querySelector('[data-action="toggle-physics"]')?.addEventListener('click', () => setState({ physicsPanelVisible: !getState().physicsPanelVisible }));
   topbar.querySelector('[data-action="toggle-plugins"]')?.addEventListener('click', () => setState({ pluginPanelVisible: !getState().pluginPanelVisible }));
@@ -2381,18 +2920,33 @@ export async function mountStudio(root: HTMLElement) {
     bakePoseKeyframe(joints, getState().currentTime);
     toast('Pose baked to keyframe (IK/constraints included)');
   });
-  topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', () => {
-    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
+  topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', async () => {
+    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, time: getState().currentTime, playing: getState().playing };
     setExportingUi(true);
     const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
-    applyCameraFromState(true);
-    renderFrame();
-    exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
-    endExportRender();
-    setExportingUi(false);
-    ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r;
-    toast('PNG exported');
+    setState({ playing: false });
+    try {
+      const fps = Math.max(1, getState().settings.fps || 30);
+      const t = getState().currentTime;
+      const res = await renderExportFrameWithMotionBlur(t, fps, async (tt) => {
+        setState({ currentTime: tt });
+        applyPose(figure, getState().currentTime);
+        applyPropPoses(propObjects, getState().currentTime);
+        applySceneConstraints();
+        applyCameraFromState(true);
+        syncMorphTargets();
+        syncSkinnedFigure();
+        syncSelectionRing();
+      });
+      exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
+      toast(res.samplesUsed > 1 ? `PNG exported (motion blur ${res.samplesUsed} samples, ${res.typeName})` : 'PNG exported');
+    } finally {
+      endExportRender();
+      setExportingUi(false);
+      ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r;
+      setState({ currentTime: prevVis.time, playing: false });
+    }
   });
   topbar.querySelector('[data-action="export-seq"]')?.addEventListener('click', async () => {
     const s = getState();
@@ -2411,24 +2965,38 @@ export async function mountStudio(root: HTMLElement) {
     toast(`Rendering ${frames} PNG frames...`);
     const entries: { name: string; data: Uint8Array }[] = [];
     let cancelled = false;
+    let mbNoticeShown = false;
+    const t0 = performance.now();
     for (let i = 0; i < frames; i++) {
       if (exportCancelRequested) { cancelled = true; break; }
       const t = start + (i / fps);
-      setState({ currentTime: Math.min(end, t) });
-      applyPose(figure, getState().currentTime);
-      applyPropPoses(propObjects, getState().currentTime);
-      applySceneConstraints();
-      applyCameraFromState(true);
-      syncMorphTargets();
-      syncSkinnedFigure();
-      syncSelectionRing();
-      renderFrame();
+      // eslint-disable-next-line no-await-in-loop
+      const mb = await renderExportFrameWithMotionBlur(t, fps, async (tt) => {
+        setState({ currentTime: Math.min(end, tt) });
+        applyPose(figure, getState().currentTime);
+        applyPropPoses(propObjects, getState().currentTime);
+        applySceneConstraints();
+        applyCameraFromState(true);
+        syncMorphTargets();
+        syncSkinnedFigure();
+        syncSelectionRing();
+      });
+      if (!mbNoticeShown && mb.samplesUsed > 1) {
+        toast(`Motion blur: ${mb.samplesUsed} samples (${mb.typeName} accumulation)`);
+        mbNoticeShown = true;
+      }
       const name = `${safeName(getState().projectTitle)}_${String(i).padStart(4,'0')}.png`;
       // eslint-disable-next-line no-await-in-loop
       const blob = await new Promise<Blob | null>((resolve) => ctx.renderer.domElement.toBlob(resolve, 'image/png'));
       if (blob) {
         const buf = new Uint8Array(await blob.arrayBuffer());
         entries.push({ name, data: buf });
+      }
+      if (i === 0) {
+        const estMs = (performance.now() - t0) * frames;
+        const msg = `Estimated export time: ${(estMs / 1000).toFixed(1)}s (${frames} frames)`;
+        expEstimate.textContent = msg;
+        toast(msg);
       }
       if (i % 10 === 0 || i === frames - 1) toast(`Rendering frames ${i + 1}/${frames}...`);
     }
@@ -2460,9 +3028,43 @@ export async function mountStudio(root: HTMLElement) {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible };
     setExportingUi(true);
     ghostPrev.root.visible = false; ghostNext.root.visible = false;
-    try { await exportSceneGltf(ctx.scene, safeName(getState().projectTitle)); toast('GLB exported'); }
+    const temp: THREE.Object3D[] = [];
+    try {
+      // Realize instanced props as meshes for GLB export.
+      for (const [id, obj] of propObjects.entries()) {
+        const mesh = obj as any;
+        if (!mesh?.isInstancedMesh) continue;
+        mesh.visible = false;
+        const prop = getState().props.find(p => p.id === id) as any;
+        const instances = Array.isArray(prop?.instances) ? prop.instances : [];
+        const dummy = new THREE.Object3D();
+        const base = new THREE.Group();
+        base.position.copy(obj.position);
+        base.rotation.copy(obj.rotation);
+        base.scale.copy(obj.scale);
+        for (let i = 0; i < Math.min(mesh.count, instances.length); i++) {
+          const inst = instances[i];
+          if (inst?.visible === false) continue;
+          const m = new THREE.Mesh(mesh.geometry.clone(), (mesh.material as any)?.clone?.() || mesh.material);
+          m.position.set(inst.position?.[0] ?? 0, inst.position?.[1] ?? 0, inst.position?.[2] ?? 0);
+          m.rotation.set(inst.rotation?.[0] ?? 0, inst.rotation?.[1] ?? 0, inst.rotation?.[2] ?? 0);
+          const s = inst.scale || [1,1,1];
+          m.scale.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+          m.castShadow = true; m.receiveShadow = true;
+          base.add(m);
+        }
+        ctx.scene.add(base);
+        temp.push(base);
+      }
+      await exportSceneGltf(ctx.scene, safeName(getState().projectTitle));
+      toast(temp.length ? 'GLB exported (instanced props realized)' : 'GLB exported');
+    }
     catch (e) { toast((e as Error).message, 'error'); }
-    finally { setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; }
+    finally {
+      for (const t of temp) { ctx.scene.remove(t); t.traverse((o:any)=>{ o.geometry?.dispose?.(); o.material?.dispose?.(); }); }
+      for (const obj of propObjects.values()) { if ((obj as any).isInstancedMesh) obj.visible = true; }
+      setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n;
+    }
   });
   topbar.querySelector('[data-action="export-webm"]')?.addEventListener('click', async () => {
     if (exporting) { toast('Export already in progress', 'error'); return; }
@@ -2507,6 +3109,9 @@ export async function mountStudio(root: HTMLElement) {
     try {
       toast(`Encoding frame-accurate MP4 (${frames} frames)...`);
       const size = getExportSize();
+      let mbNoticeShown = false;
+      let firstFrameMs = 0;
+      const t0 = performance.now();
       const result = await exportFrameAccurateMp4({
         canvas: ctx.renderer.domElement,
         fps,
@@ -2520,15 +3125,28 @@ export async function mountStudio(root: HTMLElement) {
         startSec: start,
         renderFrame: async (i) => {
           const t = start + (i / fps);
-          setState({ currentTime: Math.min(end, t) });
-          applyPose(figure, getState().currentTime);
-          applyPropPoses(propObjects, getState().currentTime);
-          applySceneConstraints();
-          applyCameraFromState(true);
-          syncMorphTargets();
-          syncSkinnedFigure();
-          syncSelectionRing();
-          renderFrame();
+          const frameStart = performance.now();
+          const mb = await renderExportFrameWithMotionBlur(t, fps, async (tt) => {
+            setState({ currentTime: Math.min(end, tt) });
+            applyPose(figure, getState().currentTime);
+            applyPropPoses(propObjects, getState().currentTime);
+            applySceneConstraints();
+            applyCameraFromState(true);
+            syncMorphTargets();
+            syncSkinnedFigure();
+            syncSelectionRing();
+          });
+          if (i === 0) {
+            firstFrameMs = performance.now() - frameStart;
+            const estMs = firstFrameMs * frames;
+            const msg = `Estimated MP4 export: ${(estMs / 1000).toFixed(1)}s (${frames} frames${mb.samplesUsed > 1 ? `, ${mb.samplesUsed} MB samples` : ''})`;
+            expEstimate.textContent = msg;
+            toast(msg);
+          }
+          if (!mbNoticeShown && mb.samplesUsed > 1) {
+            toast(`Motion blur: ${mb.samplesUsed} samples (${mb.typeName} accumulation)`);
+            mbNoticeShown = true;
+          }
         },
       });
       if (result.cancelled) toast('MP4 export cancelled', 'info');
@@ -2551,6 +3169,7 @@ export async function mountStudio(root: HTMLElement) {
       // add as model prop
       const id = crypto.randomUUID();
       const prop = { id, name: file.name.replace(/\.(glb|gltf)$/i,'') || 'model', kind: 'model' as const, color: '#ffffff', transform: { position:[0,0.5,0] as [number,number,number], rotation:[0,0,0] as [number,number,number], scale:[1,1,1] as [number,number,number] }, modelData };
+      addAssetRecord({ name: prop.name, kind: 'model', source: 'import', notes: file.name });
       // push via state directly through import action
       const s0 = getState();
       pushHistory();
@@ -2567,6 +3186,7 @@ export async function mountStudio(root: HTMLElement) {
     try {
       const dataUrl = await putAssetFile(file);
       setAudio({ name: file.name, dataUrl, volume: 1, offset: 0, muted: false });
+      addAssetRecord({ name: file.name, kind: 'audio', source: 'import', notes: 'Audio track' });
       toast(`Audio loaded: ${file.name}`);
     } catch (err) { toast((err as Error).message, 'error'); }
     (e.target as HTMLInputElement).value = '';
@@ -2602,10 +3222,22 @@ export async function mountStudio(root: HTMLElement) {
   const onClearCamKeys = () => { pushHistory(); setState({ cameraKeyframes: [], dirty: true }); toast('Camera keyframes cleared'); };
   const onGotoShot = (e: Event) => { const t = (e as CustomEvent).detail?.time; if (typeof t === 'number') { setState({ currentTime: Math.max(0, Math.min(getState().duration, t)), playing: false }); applyCameraFromState(true); } };
   const onAddShot = () => { addShot(`Shot ${getState().shots.length + 1}`); toast('Shot added'); };
+  const onApplyAnimationRemap = (e: Event) => {
+    const propId = (e as CustomEvent).detail?.propId;
+    if (!propId) return;
+    const obj: any = propObjects.get(propId);
+    if (obj?.userData?.applyAnimationRemap) {
+      obj.userData.applyAnimationRemap();
+      toast('Animation remap applied');
+    } else {
+      toast('No loaded model animation on selected prop', 'error');
+    }
+  };
   window.addEventListener('studio:add-camera-key', onAddCamKey);
   window.addEventListener('studio:clear-camera-keys', onClearCamKeys);
   window.addEventListener('studio:goto-shot', onGotoShot as EventListener);
   window.addEventListener('studio:add-shot', onAddShot);
+  window.addEventListener('studio:apply-animation-remap', onApplyAnimationRemap as EventListener);
   window.addEventListener('studio:save', onSave);
   window.addEventListener('studio:save-as', onSaveAs);
   window.addEventListener('studio:new', onNew);
@@ -2787,6 +3419,8 @@ export async function mountStudio(root: HTMLElement) {
   syncTerrain();
   syncFoliage();
   syncWater();
+  syncPaths();
+  syncParticles();
   syncShoreline();
   syncPropLods();
   applySceneConstraints();
@@ -2797,6 +3431,7 @@ export async function mountStudio(root: HTMLElement) {
   updateHierarchy();
   updateScenePanel();
   updateGraph();
+    updateNodeGraph();
   nlaPanel.render();
   physicsPanel.render();
   pluginPanel.render();
@@ -2897,3 +3532,6 @@ function runLodSimplifyWorker(req: LodWorkerReq): Promise<LodWorkerRes> {
 function safeName(name: string) {
   return (name || 'figure').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'figure';
 }
+
+
+

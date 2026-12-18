@@ -1,5 +1,5 @@
 import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, LipSyncCue, MorphState, JointRotation } from '../types/studio.types';
-import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
+import { defaultGrade, defaultMorph, defaultMotionBlur, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
 import { deleteDraftRecord, loadDraftRecord, saveDraftRecord } from '../utils/assetStore';
 import * as THREE from 'three';
 
@@ -59,6 +59,12 @@ function defaultState(): AppState {
     foliage: [],
     water: defaultWater(),
     constraints: [],
+    paths: [],
+    tracks: [],
+    particles: [],
+    graph: { nodes: [], edges: [] },
+    assets: [],
+    agents: [],
   };
 }
 
@@ -110,6 +116,12 @@ function snapshotState() {
     foliage: s.foliage,
     water: s.water,
     constraints: s.constraints,
+    paths: s.paths,
+    tracks: (s as any).tracks || [],
+    particles: (s as any).particles || [],
+    graph: (s as any).graph || { nodes: [], edges: [] },
+    assets: (s as any).assets || [],
+    agents: (s as any).agents || [],
     skin: s.skin,
     plugins: s.plugins,
   });
@@ -763,7 +775,7 @@ export function duplicateProp(id: string) {
   const copy: SceneProp = { ...src, id: crypto.randomUUID(), name: `${src.name}-copy`, transform: { position: [src.transform.position[0] + 0.4, src.transform.position[1], src.transform.position[2] + 0.4], rotation: [...src.transform.rotation] as any, scale: [...src.transform.scale] as any } };
   setState({ props: [...state.props, copy], selectedPropId: copy.id, selectedJoint: null, selectedJoints: [], dirty: true });
 }
-export function updateProp(id: string, patch: Partial<Pick<SceneProp, 'name' | 'color' | 'transform'>>) {
+export function updateProp(id: string, patch: Partial<Pick<SceneProp, 'name' | 'color' | 'transform' | 'clipName' | 'animationSpeed' | 'animationRemap'>>) {
   const props = state.props.map((p) => p.id === id ? { ...p, ...patch, transform: patch.transform ? { ...p.transform, ...patch.transform } : p.transform } : p);
   setState({ props, dirty: true });
 }
@@ -899,7 +911,7 @@ export function undoLastPaintStroke(joint: string) {
 
 export function toSceneData(camera?: { position: [number, number, number]; target: [number, number, number] }): SceneData {
   return {
-    version: 7,
+    version: 8,
     joints: {},
     keyframes: state.keyframes,
     timeline: { duration: state.duration, currentTime: state.currentTime, playing: state.playing, loop: state.loop, playbackSpeed: state.playbackSpeed },
@@ -914,9 +926,15 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     foliage: state.foliage,
     water: state.water,
     constraints: state.constraints,
+    paths: state.paths,
+    tracks: (state as any).tracks || [],
+    particles: (state as any).particles || [],
+    graph: (state as any).graph || { nodes: [], edges: [] },
+    assets: (state as any).assets || [],
+    agents: (state as any).agents || [],
     settings: state.settings,
     selectedJoint: state.selectedJoint,
-    props: state.props,
+    props: state.props.map((p: any) => { const c = { ...p }; delete c._vel; return c; }),
     selectedPropId: state.selectedPropId,
     paint: state.paint,
     nla: state.nla,
@@ -943,7 +961,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     selectedJoint: data.selectedJoint ?? null,
     selectedJoints: data.selectedJoint ? [data.selectedJoint] : [],
     selectedPropId: data.selectedPropId ?? null,
-    props: Array.isArray(data.props) ? data.props : [],
+    props: Array.isArray(data.props) ? data.props.map((p: any) => { const c = { ...(p || {}) }; delete c._vel; return c; }) : [],
     paint: data.paint && typeof data.paint === 'object' ? data.paint : {},
     currentProjectId: projectId,
     projectTitle: title || data.meta?.title || 'Untitled Figure',
@@ -959,6 +977,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       post: { ...defaultSettings().post, ...((data.settings as any).post || {}) },
       grade: { ...defaultGrade(), ...((data.settings as any).grade || {}) },
       environment: { ...defaultSettings().environment, ...((data.settings as any).environment || {}) },
+      motionBlur: { ...defaultMotionBlur(), ...((data.settings as any).motionBlur || {}) },
       shadowMapSize: (data.settings as any).shadowMapSize ?? defaultSettings().shadowMapSize,
       shadowBias: (data.settings as any).shadowBias ?? defaultSettings().shadowBias,
       snapFigureToTerrain: (data.settings as any).snapFigureToTerrain ?? defaultSettings().snapFigureToTerrain,
@@ -991,12 +1010,201 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],
     water: (data as any).water ? { ...defaultWater(), ...(data as any).water } : defaultWater(),
     constraints: Array.isArray((data as any).constraints) ? (data as any).constraints : [],
+    paths: Array.isArray((data as any).paths) ? (data as any).paths : [],
+    tracks: Array.isArray((data as any).tracks) ? (data as any).tracks : [],
+    particles: Array.isArray((data as any).particles) ? (data as any).particles : [],
+    graph: (data as any).graph && typeof (data as any).graph === 'object' ? { nodes: Array.isArray((data as any).graph.nodes)?(data as any).graph.nodes:[], edges: Array.isArray((data as any).graph.edges)?(data as any).graph.edges:[] } : { nodes: [], edges: [] },
+    assets: Array.isArray((data as any).assets) ? (data as any).assets : [],
+    agents: Array.isArray((data as any).agents) ? (data as any).agents : [],
   });
   suspendHistory = false;
   history.past = [];
   history.future = [];
   listeners.forEach((fn) => fn(state));
   return data.camera;
+}
+
+// ---------- Generic property tracks (Phase 3 foundation) ----------
+export function listPropertyTracks() { return (state as any).tracks || []; }
+export function upsertPropertyTrack(target: string, property: string) {
+  const tracks = ((state as any).tracks || []) as any[];
+  let t = tracks.find((x) => x.target === target && x.property === property);
+  if (!t) {
+    t = { id: crypto.randomUUID(), target, property, keys: [] };
+    setState({ ...( { tracks: [...tracks, t] } as any), dirty: true });
+  }
+  return t;
+}
+export function setPropertyTrackKey(target: string, property: string, time = state.currentTime, value = 0) {
+  pushHistory();
+  const tracks = (((state as any).tracks || []) as any[]).map((t) => ({ ...t, keys: [...(t.keys||[])] }));
+  let track = tracks.find((t) => t.target === target && t.property === property);
+  if (!track) { track = { id: crypto.randomUUID(), target, property, keys: [] }; tracks.push(track); }
+  const tt = clampTime(time);
+  const existing = track.keys.find((k: any) => Math.abs(k.time - tt) < 0.001);
+  if (existing) { existing.time = tt; existing.value = value; }
+  else track.keys.push({ id: crypto.randomUUID(), time: tt, value });
+  track.keys.sort((a:any,b:any)=>a.time-b.time);
+  setState({ ...( { tracks } as any), dirty: true });
+}
+export function removePropertyTrackKey(trackId: string, keyId: string) {
+  pushHistory();
+  const tracks = (((state as any).tracks || []) as any[]).map((t) => ({ ...t, keys: [...(t.keys||[])] }));
+  const track = tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  track.keys = track.keys.filter((k:any) => k.id !== keyId);
+  setState({ ...( { tracks } as any), dirty: true });
+}
+export function movePropertyTrackKey(trackId: string, keyId: string, time: number, value?: number) {
+  pushHistory();
+  const tracks = (((state as any).tracks || []) as any[]).map((t) => ({ ...t, keys: [...(t.keys||[]).map((k:any)=>({ ...k }))] }));
+  const track = tracks.find((t) => t.id === trackId);
+  if (!track) return;
+  const key = track.keys.find((k:any) => k.id === keyId);
+  if (!key) return;
+  key.time = clampTime(time);
+  if (value != null && Number.isFinite(value)) key.value = value;
+  track.keys.sort((a:any,b:any)=>a.time-b.time);
+  setState({ ...( { tracks } as any), dirty: true });
+}
+export function setPropertyTrackKeyEasing(trackId: string, keyId: string, easing: any, bezier?: [number,number,number,number]) {
+  pushHistory();
+  const tracks = (((state as any).tracks || []) as any[]).map((t) => ({ ...t, keys: [...(t.keys||[]).map((k:any)=>({ ...k }))] }));
+  const track = tracks.find((t) => t.id === trackId);
+  const key = track?.keys.find((k:any) => k.id === keyId);
+  if (!track || !key) return;
+  if (!easing) { delete key.easing; delete key.bezier; }
+  else { key.easing = easing; if (easing === 'bezier') key.bezier = bezier || key.bezier || [0.25,0.1,0.25,1]; else delete key.bezier; }
+  setState({ ...( { tracks } as any), dirty: true });
+}
+export function samplePropertyTrackValue(target: string, property: string, time = state.currentTime): number | null {
+  const track = (((state as any).tracks || []) as any[]).find((t) => t.target === target && t.property === property);
+  if (!track || !track.keys?.length) return null;
+  const keys = [...track.keys].sort((a:any,b:any)=>a.time-b.time);
+  if (time <= keys[0].time) return Number(keys[0].value);
+  if (time >= keys[keys.length-1].time) return Number(keys[keys.length-1].value);
+  let a = keys[0], b = keys[keys.length-1];
+  for (let i=0;i<keys.length-1;i++){ if (time>=keys[i].time && time<=keys[i+1].time){ a=keys[i]; b=keys[i+1]; break; } }
+  const span = b.time-a.time;
+  const t = span<=0 ? 0 : (time-a.time)/span;
+  const tt = applyEasing(t, (b.easing || a.easing || state.settings.interpolation) as any, b.bezier || a.bezier);
+  if ((b.easing || a.easing) === 'step') return Number(a.value);
+  return lerp(Number(a.value), Number(b.value), tt);
+}
+export function addParticleEmitter(preset: 'sparks'|'dust'|'pour' = 'sparks') {
+  pushHistory();
+  const selectedProp = state.selectedPropId;
+  const base = {
+    id: crypto.randomUUID(),
+    name: preset[0].toUpperCase() + preset.slice(1),
+    enabled: true,
+    preset,
+    seed: Math.floor(Math.random()*100000),
+    rate: preset === 'sparks' ? 120 : preset === 'dust' ? 40 : 90,
+    burst: 0,
+    lifetime: preset === 'sparks' ? 0.7 : preset === 'dust' ? 2.5 : 1.4,
+    speed: preset === 'sparks' ? 3 : preset === 'dust' ? 0.6 : 1.8,
+    spread: preset === 'sparks' ? 0.5 : preset === 'dust' ? 1.2 : 0.35,
+    gravity: (preset === 'dust' ? [0,-0.2,0] : [0,-4.5,0]) as [number,number,number],
+    drag: preset === 'dust' ? 0.15 : 0.05,
+    size: preset === 'sparks' ? 0.04 : preset === 'dust' ? 0.08 : 0.05,
+    color: preset === 'sparks' ? '#ffcc66' : preset === 'dust' ? '#cbb89a' : '#7ec8ff',
+    opacity: preset === 'dust' ? 0.35 : 0.9,
+    position: [0,1,0] as [number,number,number],
+    direction: [0,1,0] as [number,number,number],
+    parentPropId: selectedProp || null,
+    worldSpace: true,
+    startTime: 0,
+    endTime: Math.max(1, state.duration),
+  };
+  setState({ ...( { particles: [ ...(((state as any).particles)||[]), base ] } as any), dirty: true });
+  return base.id;
+}
+export function updateParticleEmitter(id: string, patch: any) {
+  const list = (((state as any).particles)||[]) as any[];
+  setState({ ...( { particles: list.map(p => p.id === id ? { ...p, ...patch } : p) } as any), dirty: true });
+}
+export function removeParticleEmitter(id: string) {
+  pushHistory();
+  const list = (((state as any).particles)||[]) as any[];
+  setState({ ...( { particles: list.filter(p => p.id !== id) } as any), dirty: true });
+}
+export function clearParticleEmitters() {
+  pushHistory();
+  setState({ ...( { particles: [] } as any), dirty: true });
+}
+
+export function addGraphNode(type: string, props: Record<string, any> = {}) {
+  pushHistory();
+  const graph = ((state as any).graph || { nodes: [], edges: [] });
+  const node = { id: crypto.randomUUID(), type, props, x: 40 + graph.nodes.length * 30, y: 40 + graph.nodes.length * 20 };
+  setState({ ...( { graph: { ...graph, nodes: [...graph.nodes, node] } } as any), dirty: true });
+  return node.id;
+}
+export function removeGraphNode(id: string) {
+  pushHistory();
+  const graph = ((state as any).graph || { nodes: [], edges: [] });
+  setState({ ...( { graph: { nodes: graph.nodes.filter((n:any)=>n.id!==id), edges: graph.edges.filter((e:any)=>e.fromNode!==id && e.toNode!==id) } } as any), dirty: true });
+}
+export function addGraphEdge(fromNode: string, fromPort: string, toNode: string, toPort: string) {
+  pushHistory();
+  const graph = ((state as any).graph || { nodes: [], edges: [] });
+  if (graph.edges.some((e:any)=>e.fromNode===fromNode && e.fromPort===fromPort && e.toNode===toNode && e.toPort===toPort)) return;
+  const edge = { id: crypto.randomUUID(), fromNode, fromPort, toNode, toPort };
+  setState({ ...( { graph: { ...graph, edges: [...graph.edges, edge] } } as any), dirty: true });
+}
+export function removeGraphEdge(id: string) {
+  pushHistory();
+  const graph = ((state as any).graph || { nodes: [], edges: [] });
+  setState({ ...( { graph: { ...graph, edges: (graph.edges||[]).filter((e:any)=>e.id!==id) } } as any), dirty: true });
+}
+export function updateGraphNode(id: string, patch: any) {
+  const graph = ((state as any).graph || { nodes: [], edges: [] });
+  setState({ ...( { graph: { ...graph, nodes: graph.nodes.map((n:any)=> n.id===id ? { ...n, ...patch, props: { ...(n.props||{}), ...(patch.props||{}) } } : n) } } as any), dirty: true });
+}
+export function clearGraph() { pushHistory(); setState({ ...( { graph: { nodes: [], edges: [] } } as any), dirty: true }); }
+
+export function addAssetRecord(record: any) {
+  pushHistory();
+  const assets = (((state as any).assets)||[]) as any[];
+  setState({ ...( { assets: [...assets, { id: crypto.randomUUID(), ...record }] } as any), dirty: true });
+}
+export function removeAssetRecord(id: string) {
+  pushHistory();
+  const assets = (((state as any).assets)||[]) as any[];
+  setState({ ...( { assets: assets.filter((a:any)=>a.id!==id) } as any), dirty: true });
+}
+export function updateAssetRecord(id: string, patch: any) {
+  const assets = (((state as any).assets)||[]) as any[];
+  setState({ ...( { assets: assets.map((a:any)=>a.id===id?{...a,...patch}:a) } as any), dirty: true });
+}
+export function addAgentInstance(agent: any) {
+  pushHistory();
+  const agents = (((state as any).agents)||[]) as any[];
+  const next = { id: crypto.randomUUID(), name: agent.name || 'Agent', behavior: agent.behavior || 'idle', enabled: true, speed: 1, seed: Math.floor(Math.random()*100000), ...agent };
+  setState({ ...( { agents: [...agents, next] } as any), dirty: true });
+  return next.id;
+}
+export function updateAgentInstance(id: string, patch: any) {
+  const agents = (((state as any).agents)||[]) as any[];
+  setState({ ...( { agents: agents.map((a:any)=>a.id===id?{...a,...patch}:a) } as any), dirty: true });
+}
+export function removeAgentInstance(id: string) {
+  pushHistory();
+  const agents = (((state as any).agents)||[]) as any[];
+  setState({ ...( { agents: agents.filter((a:any)=>a.id!==id) } as any), dirty: true });
+}
+
+export function listTrackTargets() {
+  const targets: { id: string; label: string }[] = [
+    { id: 'light.key', label: 'Key Light' },
+    { id: 'light.fill', label: 'Fill Light' },
+    { id: 'light.rim', label: 'Rim Light' },
+    { id: 'material.figure', label: 'Figure Material' },
+    { id: 'camera', label: 'Camera' },
+  ];
+  for (const p of state.props) targets.push({ id: `prop:${p.id}`, label: `Prop: ${p.name}` });
+  return targets;
 }
 
 // ---------- Camera keyframes / shots / audio ----------
@@ -1156,6 +1364,93 @@ export function removeConstraint(id: string) {
 }
 export function updateConstraint(id: string, patch: Partial<import('../types/studio.types').SceneConstraint>) {
   setState({ constraints: (state.constraints || []).map((c) => c.id === id ? { ...c, ...patch } : c), dirty: true });
+}
+
+export function addPath(name = 'Path') {
+  pushHistory();
+  const id = crypto.randomUUID();
+  const path = { id, name, closed: false, visible: true, points: [[-2, 0.5, 0], [0, 0.5, 2], [2, 0.5, 0], [0, 0.5, -2]] as [number,number,number][] };
+  setState({ paths: [...(state.paths || []), path], dirty: true });
+  return id;
+}
+export function updatePath(id: string, patch: Partial<import('../types/studio.types').ScenePath>) {
+  setState({ paths: (state.paths || []).map((p) => p.id === id ? { ...p, ...patch } : p), dirty: true });
+}
+export function removePath(id: string) {
+  pushHistory();
+  setState({ paths: (state.paths || []).filter((p) => p.id !== id), constraints: (state.constraints || []).filter((c) => c.pathId !== id), dirty: true });
+}
+export function addPathPoint(pathId: string, point: [number,number,number]) {
+  const p = (state.paths || []).find(x => x.id === pathId);
+  if (!p) return;
+  pushHistory();
+  updatePath(pathId, { points: [...p.points, point] });
+}
+export function updatePathPoint(pathId: string, index: number, point: [number,number,number]) {
+  const p = (state.paths || []).find(x => x.id === pathId);
+  if (!p || !p.points[index]) return;
+  const points = p.points.map((pt, i) => i === index ? point : pt) as [number,number,number][];
+  setState({ paths: (state.paths || []).map((x) => x.id === pathId ? { ...x, points } : x), dirty: true });
+}
+export function removePathPoint(pathId: string, index: number) {
+  const p = (state.paths || []).find(x => x.id === pathId);
+  if (!p || p.points.length <= 2) return;
+  pushHistory();
+  setState({ paths: (state.paths || []).map((x) => x.id === pathId ? { ...x, points: x.points.filter((_,i)=>i!==index) as [number,number,number][] } : x), dirty: true });
+}
+
+export function makePropInstancedGrid(propId: string, nx = 10, ny = 1, nz = 1, spacing = 1.2) {
+  const prop = state.props.find(p => p.id === propId);
+  if (!prop) return;
+  pushHistory();
+  const instances: any[] = [];
+  for (let x = 0; x < nx; x++) for (let y = 0; y < ny; y++) for (let z = 0; z < nz; z++) {
+    instances.push({
+      id: crypto.randomUUID(),
+      position: [x * spacing, y * spacing, z * spacing],
+      rotation: [0,0,0],
+      scale: [1,1,1],
+      visible: true,
+    });
+  }
+  setState({ props: state.props.map(p => p.id === propId ? ({ ...p, instanced: true, instances } as any) : p), dirty: true });
+}
+export function scatterPropRandom(propId: string, count = 20, radius = 6, seed = 1) {
+  const prop = state.props.find(p => p.id === propId);
+  if (!prop) return;
+  pushHistory();
+  const rnd = (i:number) => { const x = Math.sin(i*12.9898 + seed*78.233) * 43758.5453; return x - Math.floor(x); };
+  const instances: any[] = [];
+  for (let i=0;i<count;i++) {
+    const a = rnd(i)*Math.PI*2; const r = Math.sqrt(rnd(i+1000))*radius;
+    instances.push({ id: crypto.randomUUID(), position:[Math.cos(a)*r, 0, Math.sin(a)*r], rotation:[0, rnd(i+2000)*Math.PI*2, 0], scale:[1,1,1], visible:true });
+  }
+  setState({ props: state.props.map(p => p.id === propId ? ({ ...p, instanced: true, instances } as any) : p), dirty: true });
+}
+
+export function distributePropAlongPath(propId: string, pathId: string, count = 20) {
+  const prop = state.props.find(p => p.id === propId);
+  const path = (state.paths || []).find(p => p.id === pathId);
+  if (!prop || !path || path.points.length < 2) return;
+  pushHistory();
+  const instances: any[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = count <= 1 ? 0 : i / (count - 1);
+    instances.push({ id: crypto.randomUUID(), position: [0,0,0], rotation: [0,0,0], scale: [1,1,1], visible: true, pathT: t });
+  }
+  // store as normal grid positions for now; runtime path-follow distributes via constraint. Use static placement along path here.
+  // compute points on the curve
+  // simple linear-ish sample based on index
+  const pts = path.points;
+  const total = Math.max(1, count - 1);
+  for (let i = 0; i < count; i++) {
+    const u = i / total;
+    const idx = u * (pts.length - 1);
+    const i0 = Math.floor(idx); const i1 = Math.min(pts.length - 1, i0 + 1); const f = idx - i0;
+    const a = pts[i0], b = pts[i1];
+    instances[i].position = [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f];
+  }
+  setState({ props: state.props.map(p => p.id === propId ? ({ ...p, instanced: true, instances } as any) : p), dirty: true });
 }
 export function addFoliageSystem(kind: 'grass'|'tree'|'rock', billboard = false) {
   pushHistory();
@@ -1377,35 +1672,70 @@ export function stepPhysics(dt: number) {
   if (changed) setState({ props });
 }
 
-export function bakePhysicsToKeyframes(durationSec = 2, fps = 30) {
+export function bakePhysicsToKeyframes(durationSec = 2, fps = 30, opts?: { startTime?: number; resetVelocities?: boolean }) {
   pushHistory();
-  const frames: Keyframe[] = state.keyframes.map(k => ({...k, joints: cloneJoints(k.joints), props: cloneProps(k.props)}));
-  const steps = Math.max(1, Math.floor(durationSec * fps));
-  const dt = 1 / fps;
-  // work on a copy of props with velocities
-  let simProps = state.props.map(p => ({ ...p, transform: { ...p.transform, position: [...p.transform.position] as [number,number,number], rotation:[...p.transform.rotation] as [number,number,number], scale:[...p.transform.scale] as [number,number,number] }, _vel:[0,0,0] as any }));
+  const startTime = Math.max(0, Math.min(state.duration, opts?.startTime ?? state.currentTime));
+  const safeFps = Math.max(1, Math.floor(fps || 30));
+  const steps = Math.max(1, Math.floor(durationSec * safeFps));
+  const dt = 1 / safeFps;
+  const frames: Keyframe[] = state.keyframes.map(k => ({...k, joints: cloneJoints(k.joints), props: cloneProps(k.props), morph: k.morph ? { ...k.morph } : undefined }));
+
+  // work on a copy of props with velocities; runtime velocities are never persisted
+  let simProps = state.props.map((p:any) => ({
+    ...p,
+    transform: {
+      ...p.transform,
+      position: [...p.transform.position] as [number,number,number],
+      rotation:[...p.transform.rotation] as [number,number,number],
+      scale:[...p.transform.scale] as [number,number,number],
+    },
+    _vel: (opts?.resetVelocities === false && Array.isArray(p._vel)) ? [...p._vel] : [0,0,0],
+  }));
   const g = state.physics.gravity; const groundY = state.physics.groundY;
+
   for (let i=0;i<=steps;i++){
-    const t = clampTime(state.currentTime + i*dt);
-    // step
+    const t = clampTime(startTime + i*dt);
     if (i>0) {
       simProps = simProps.map((p:any) => {
         const phys = p.physics; if(!phys||!phys.enabled||phys.type!=='dynamic') return p;
-        const vel=p._vel||[0,0,0]; vel[0]+=g[0]*dt; vel[1]+=g[1]*dt; vel[2]+=g[2]*dt; vel[0]*=(1-phys.damping); vel[1]*=(1-phys.damping); vel[2]*=(1-phys.damping);
+        const vel = p._vel || [0,0,0];
+        vel[0] += g[0]*dt; vel[1] += g[1]*dt; vel[2] += g[2]*dt;
+        vel[0] *= (1-phys.damping); vel[1] *= (1-phys.damping); vel[2] *= (1-phys.damping);
         let nx=p.transform.position[0]+vel[0]*dt, ny=p.transform.position[1]+vel[1]*dt, nz=p.transform.position[2]+vel[2]*dt;
         const radius=(Math.max(p.transform.scale[0],p.transform.scale[1],p.transform.scale[2])*0.35); const minY=groundY+radius;
         if(ny<minY){ ny=minY; vel[1]=-vel[1]*phys.restitution; vel[0]*=(1-phys.friction*0.2); vel[2]*=(1-phys.friction*0.2); }
+        if (Math.abs(vel[0]) < 0.0005) vel[0] = 0;
+        if (Math.abs(vel[1]) < 0.0005) vel[1] = 0;
+        if (Math.abs(vel[2]) < 0.0005) vel[2] = 0;
         return { ...p, _vel: vel, transform: { ...p.transform, position:[nx,ny,nz] } };
       });
+      // simple distance constraints during bake
+      const constraints = state.physics.constraints || [];
+      for (const c of constraints) {
+        const a: any = simProps.find((p:any)=>p.id===c.a);
+        const b: any = simProps.find((p:any)=>p.id===c.b);
+        if (!a || !b) continue;
+        const dx = b.transform.position[0]-a.transform.position[0];
+        const dy = b.transform.position[1]-a.transform.position[1];
+        const dz = b.transform.position[2]-a.transform.position[2];
+        const dist = Math.sqrt(dx*dx+dy*dy+dz*dz) || 0.0001;
+        const diff = (dist - c.restLength) / dist;
+        const k = Math.max(0, Math.min(1, c.stiffness)) * 0.5;
+        const ax = a.physics?.type === 'dynamic' ? 1 : 0;
+        const bx = b.physics?.type === 'dynamic' ? 1 : 0;
+        const sum = ax+bx || 1;
+        if (ax) { a.transform.position = [a.transform.position[0] + dx*diff*k*(ax/sum), a.transform.position[1] + dy*diff*k*(ax/sum), a.transform.position[2] + dz*diff*k*(ax/sum)]; }
+        if (bx) { b.transform.position = [b.transform.position[0] - dx*diff*k*(bx/sum), b.transform.position[1] - dy*diff*k*(bx/sum), b.transform.position[2] - dz*diff*k*(bx/sum)]; }
+      }
     }
     const propsSnap: Record<string, PropTransform> = {};
     simProps.forEach((p:any)=>{ propsSnap[p.id] = { position:[...p.transform.position], rotation:[...p.transform.rotation], scale:[...p.transform.scale] } as any; });
     const existing = frames.find(k=>Math.abs(k.time-t)<0.001);
     if (existing) { existing.props = { ...(existing.props||{}), ...propsSnap }; }
-    else frames.push({ id: crypto.randomUUID(), time:t, joints: cloneJoints(samplePoseAt(t)), props: propsSnap });
+    else frames.push({ id: crypto.randomUUID(), time:t, joints: cloneJoints(samplePoseAt(t)), props: propsSnap, morph: { ...sampleMorphAt(t) } });
   }
-  // strip _vel by mapping props
-  const cleanProps = state.props.map(p => { const c:any = { ...p }; delete c._vel; return c; });
+  // strip _vel by mapping props (never persist runtime velocities)
+  const cleanProps = state.props.map((p:any) => { const c = { ...p }; delete c._vel; return c; });
   setState({ keyframes: frames.sort((a,b)=>a.time-b.time), props: cleanProps, dirty: true });
 }
 

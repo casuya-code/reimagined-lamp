@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint } from '../state/appStore';
+﻿import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -117,6 +117,22 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-hdri-clear>Clear HDRI</button>
       </div>
       <div class="field"><label>HDRI URL</label><input type="text" data-hdri-url placeholder="https://.../studio.hdr" /></div>
+      <div class="axis-grid" style="margin:8px 0 6px;">
+        <label>Time of day</label><input type="range" min="0" max="24" step="0.1" data-tod /><input type="number" min="0" max="24" step="0.1" data-tod-n />
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Weather</label><select data-weather><option value="clear">Clear</option><option value="rain">Rain</option><option value="snow">Snow</option><option value="dust">Dust</option><option value="fog">Foggy</option></select>
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Wind</label><input type="range" min="0" max="3" step="0.05" data-wind /><input type="number" min="0" max="3" step="0.05" data-wind-n />
+      </div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-sky-preset="savanna">Savanna AM</button>
+        <button class="ghost small" data-sky-preset="noon">City Noon</button>
+        <button class="ghost small" data-sky-preset="rainy">Rainy Eve</button>
+        <button class="ghost small" data-sky-preset="foggy">Foggy Dawn</button>
+        <button class="ghost small" data-sky-preset="night">Clear Night</button>
+      </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-onion /> Onion skin (prev/next)</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-ik /> IK mode (drag end effectors)</label>
       <label class="inline" style="margin-bottom:8px;"><input type="checkbox" data-autokey /> Auto-key on pose change</label>
@@ -153,6 +169,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-terrain-mode="raise">Raise</button>
         <button class="ghost small" data-terrain-mode="lower">Lower</button>
         <button class="ghost small" data-terrain-mode="smooth">Smooth</button>
+        <button class="ghost small" data-terrain-mode="flatten">Flatten</button>
         <button class="ghost small" data-terrain-mode="paint-grass">Grass</button>
         <button class="ghost small" data-terrain-mode="paint-dirt">Dirt</button>
         <button class="ghost small" data-terrain-mode="paint-rock">Rock</button>
@@ -199,8 +216,8 @@ export function mountScenePanel(root: HTMLElement) {
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Constraints (lite)</div>
       <div class="controls wrap" style="margin-bottom:8px;">
-        <button class="ghost small" data-constraint-parent>Parent Prop → Joint</button>
-        <button class="ghost small" data-constraint-aim>Aim Joint → Prop</button>
+        <button class="ghost small" data-constraint-parent>Parent Prop ΓåÆ Joint</button>
+        <button class="ghost small" data-constraint-aim>Aim Joint ΓåÆ Prop</button>
         <button class="ghost small" data-constraint-offset>Maintain Offset</button>
         <button class="ghost small" data-constraint-limit>Limit Joint Rot</button>
         <button class="ghost small" data-constraint-ik>IK Target (Limb)</button>
@@ -224,6 +241,44 @@ export function mountScenePanel(root: HTMLElement) {
         <label class="small">Vol <input type="number" min="0" max="1" step="0.05" data-audio-vol style="width:64px;" /></label>
       </div>
       <div class="muted small" data-audio-name style="margin-bottom:8px;">No audio loaded</div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Model Animation (Phase 6)</div>
+      <div class="muted small" data-model-anim-name style="margin-bottom:6px;">Select a model prop to configure clips/remap.</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        <label class="small">Clip <select data-model-clip style="max-width:180px;"><option value="">(auto)</option></select></label>
+        <label class="small">Speed <input data-model-anim-speed type="number" step="0.1" value="1" style="width:72px"/></label>
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <input data-remap-from placeholder="Remap from bone" style="width:45%"/>
+        <input data-remap-to placeholder="to bone" style="width:35%"/>
+        <button class="ghost small" data-remap-add>Map</button>
+        <button class="ghost small" data-remap-auto>Auto Map</button>
+        <button class="ghost small" data-remap-apply>Apply Remap</button>
+        <button class="ghost small" data-remap-reset>Reset</button>
+      </div>
+      <div class="muted small" data-model-bones style="margin-bottom:6px;max-height:60px;overflow:auto;"></div>
+      <div class="muted small" data-remap-list style="margin-bottom:8px;"></div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Assets / Agents (Phase 6)</div>
+      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-asset-add>Add Asset Record</button><button class="ghost small" data-add-agent>Add Agent (follow path)</button><button class="ghost small" data-spawn-agents>Spawn 5 Agents</button><button class="ghost small" data-agent-refresh>Refresh Lists</button></div>
+      <div data-assets-list style="margin-bottom:8px;"></div>
+      <div data-agents-list style="margin-bottom:8px;"></div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Particles (Phase 4)</div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-particle-add="sparks">+Sparks</button>
+        <button class="ghost small" data-particle-add="dust">+Dust</button>
+        <button class="ghost small" data-particle-add="pour">+Pour</button>
+        <button class="ghost small" data-particle-clear>Clear</button>
+      </div>
+      <div class="muted small" data-particle-count style="margin-bottom:8px;"></div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <label class="small">Rate <input data-p-rate type="number" step="1" style="width:70px"/></label>
+        <label class="small">Life <input data-p-life type="number" step="0.1" style="width:70px"/></label>
+        <label class="small">Speed <input data-p-speed type="number" step="0.1" style="width:70px"/></label>
+        <label class="small">Size <input data-p-size type="number" step="0.01" style="width:70px"/></label>
+        <button class="ghost small" data-p-apply>Apply to Last</button>
+      </div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Pose Library (local)</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -354,6 +409,7 @@ export function mountScenePanel(root: HTMLElement) {
     if (!checkAssetSize(file, ASSET_LIMITS.hdri, 'HDRI file')) { (e.target as HTMLInputElement).value = ''; return; }
     const dataUrl = await putAssetFile(file);
     updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: true, hdriDataUrl: dataUrl } });
+    addAssetRecord({ name: file.name, kind: 'hdri', source: 'import', notes: 'HDRI environment' });
     (e.target as HTMLInputElement).value = '';
   });
   panel.querySelector('[data-hdri-clear]')?.addEventListener('click', () => updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: false, hdriDataUrl: undefined } }));
@@ -362,6 +418,26 @@ export function mountScenePanel(root: HTMLElement) {
     const v = hdriUrl.value.trim();
     updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: !!v, hdriDataUrl: v || undefined } });
   });
+  const tod = panel.querySelector<HTMLInputElement>('[data-tod]')!;
+  const todN = panel.querySelector<HTMLInputElement>('[data-tod-n]')!;
+  const weather = panel.querySelector<HTMLSelectElement>('[data-weather]')!;
+  const wind = panel.querySelector<HTMLInputElement>('[data-wind]')!;
+  const windN = panel.querySelector<HTMLInputElement>('[data-wind-n]')!;
+  const syncTod = (v:number) => updateSettings({ environment: { ...getState().settings.environment, timeOfDay: Math.max(0, Math.min(24, v)) } });
+  const syncWind = (v:number) => updateSettings({ environment: { ...getState().settings.environment, wind: Math.max(0, Math.min(3, v)) } });
+  tod.addEventListener('input', () => syncTod(Number(tod.value)));
+  todN.addEventListener('input', () => syncTod(Number(todN.value)));
+  weather.addEventListener('change', () => updateSettings({ environment: { ...getState().settings.environment, weather: weather.value as any } }));
+  wind.addEventListener('input', () => syncWind(Number(wind.value)));
+  windN.addEventListener('input', () => syncWind(Number(windN.value)));
+  panel.querySelectorAll<HTMLButtonElement>('[data-sky-preset]').forEach((btn) => btn.addEventListener('click', () => {
+    const k = btn.dataset.skyPreset;
+    if (k === 'savanna') updateSettings({ background:'#f2c37a', environment: { ...getState().settings.environment, timeOfDay: 6.2, weather:'clear', wind:0.4 }, fog: { ...getState().settings.fog, enabled:false } });
+    if (k === 'noon') updateSettings({ background:'#87b7ff', environment: { ...getState().settings.environment, timeOfDay: 12, weather:'clear', wind:0.2 }, fog: { ...getState().settings.fog, enabled:false } });
+    if (k === 'rainy') updateSettings({ background:'#6d7787', environment: { ...getState().settings.environment, timeOfDay: 18.5, weather:'rain', wind:0.8 }, fog: { ...getState().settings.fog, enabled:false } });
+    if (k === 'foggy') updateSettings({ background:'#aab4c2', environment: { ...getState().settings.environment, timeOfDay: 5.8, weather:'fog', wind:0.15 }, fog: { ...getState().settings.fog, enabled:true, mode:'exp2', density:0.035, color:'#aab4c2' } });
+    if (k === 'night') updateSettings({ background:'#0a1020', environment: { ...getState().settings.environment, timeOfDay: 23.5, weather:'clear', wind:0.1 }, fog: { ...getState().settings.fog, enabled:false } });
+  }));
 
   const terrainEnabled = panel.querySelector<HTMLInputElement>('[data-terrain-enabled]')!;
   const terrainBrush = panel.querySelector<HTMLInputElement>('[data-terrain-brush]')!;
@@ -570,7 +646,123 @@ export function mountScenePanel(root: HTMLElement) {
   audioMute.addEventListener('change', () => { const a=getState().audio; if (a) setAudio({ ...a, muted: audioMute.checked }); });
   audioVol.addEventListener('input', () => { const a=getState().audio; if (a) setAudio({ ...a, volume: Number(audioVol.value) }); });
 
+  // Particles
+  panel.querySelectorAll<HTMLButtonElement>('[data-particle-add]').forEach((btn) => btn.addEventListener('click', () => addParticleEmitter((btn.dataset.particleAdd as any) || 'sparks')));
+  panel.querySelector('[data-particle-clear]')?.addEventListener('click', () => clearParticleEmitters());
+  panel.querySelector('[data-p-apply]')?.addEventListener('click', () => {
+    const list = (((getState() as any).particles)||[]) as any[];
+    const p = list[list.length-1];
+    if (!p) return;
+    const rate = Number((panel.querySelector<HTMLInputElement>('[data-p-rate]')!)?.value);
+    const life = Number((panel.querySelector<HTMLInputElement>('[data-p-life]')!)?.value);
+    const speed = Number((panel.querySelector<HTMLInputElement>('[data-p-speed]')!)?.value);
+    const size = Number((panel.querySelector<HTMLInputElement>('[data-p-size]')!)?.value);
+    const patch:any = {};
+    if (Number.isFinite(rate) && rate>0) patch.rate = rate;
+    if (Number.isFinite(life) && life>0) patch.lifetime = life;
+    if (Number.isFinite(speed) && speed>0) patch.speed = speed;
+    if (Number.isFinite(size) && size>0) patch.size = size;
+    updateParticleEmitter(p.id, patch);
+  });
+
+  // Assets / Agents
+  panel.querySelector('[data-asset-add]')?.addEventListener('click', () => {
+    const name = prompt('Asset name', 'New Asset') || 'New Asset';
+    const kind = (prompt('Kind (model/hdri/texture/audio/other)', 'model') || 'other') as any;
+    const url = prompt('URL (optional)', '') || undefined;
+    const license = prompt('License/source note (optional)', '') || undefined;
+    addAssetRecord({ name, kind, url, license });
+  });
+  panel.querySelector('[data-add-agent]')?.addEventListener('click', () => {
+    const s = getState();
+    const propId = s.selectedPropId || s.props[0]?.id;
+    const pathId = s.paths?.[0]?.id;
+    if (!propId || !pathId) { alert('Need a prop and a path first.'); return; }
+    addAgentInstance({ name: 'Agent', propId, pathId, behavior: 'path', speed: 1, enabled: true });
+  });
+  panel.querySelector('[data-spawn-agents]')?.addEventListener('click', () => {
+    const s = getState();
+    const propId = s.selectedPropId || s.props[0]?.id;
+    const pathId = s.paths?.[0]?.id;
+    if (!propId || !pathId) { alert('Need a prop and a path first.'); return; }
+    for (let i=0;i<5;i++) addAgentInstance({ name: `Agent ${i+1}`, propId, pathId, behavior: 'path', speed: 0.8 + i*0.1, pathOffset: i/5, seed: i*1000, enabled: true });
+  });
+  panel.querySelector('[data-agent-refresh]')?.addEventListener('click', () => { /* rerender on next update */ });
+
+  const assetsList = panel.querySelector<HTMLElement>('[data-assets-list]')!;
+  const agentsList = panel.querySelector<HTMLElement>('[data-agents-list]')!;
+  function renderLists() {
+    const s:any = getState();
+    const assets = (s.assets || []) as any[];
+    const agents = (s.agents || []) as any[];
+    const props = (s.props || []) as any[];
+    const paths = (s.paths || []) as any[];
+    assetsList.innerHTML = '<div class="muted small">Assets: ' + assets.length + '</div>' + assets.map((a:any)=>'<div style="border:1px solid #2a3144;border-radius:6px;padding:6px;margin:4px 0;"><div style="display:flex;gap:6px;align-items:center;"><strong style="flex:1;">'+(a.name||'Asset')+'</strong><span class="muted small">'+(a.kind||'other')+'</span><button class="ghost small" data-asset-del="'+a.id+'">x</button></div><div class="row" style="gap:6px;margin-top:4px;"><input data-asset-name="'+a.id+'" value="'+String(a.name||'').replace(/"/g,'&quot;')+'" placeholder="Name" style="width:45%"/><input data-asset-license="'+a.id+'" value="'+String(a.license||'').replace(/"/g,'&quot;')+'" placeholder="License/source" style="width:55%"/></div><div class="muted small" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;">'+(a.url || a.notes || '')+'</div></div>').join('');
+    agentsList.innerHTML = '<div class="muted small">Agents: ' + agents.length + '</div>' + agents.map((a:any)=>'<div style="border:1px solid #2a3144;border-radius:6px;padding:6px;margin:4px 0;"><div style="display:flex;gap:6px;align-items:center;"><label class="inline small" style="flex:1;"><input type="checkbox" data-agent-enabled="'+a.id+'" '+(a.enabled!==false?'checked':'')+'/> '+(a.name||'Agent')+'</label><button class="ghost small" data-agent-del="'+a.id+'">x</button></div><div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap;"><label class="small">Speed <input data-agent-speed="'+a.id+'" type="number" step="0.1" value="'+Number(a.speed ?? 1)+'" style="width:60px"/></label><label class="small">Offset <input data-agent-offset="'+a.id+'" type="number" step="0.05" value="'+Number((a as any).pathOffset ?? 0)+'" style="width:60px"/></label><label class="small">Path <select data-agent-path="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+paths.map((p:any)=>'<option value="'+p.id+'" '+(a.pathId===p.id?'selected':'')+'>'+(p.name||p.id.slice(0,6))+'</option>').join('')+'</select></label><label class="small">Prop <select data-agent-prop="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+props.map((p:any)=>'<option value="'+p.id+'" '+(a.propId===p.id?'selected':'')+'>'+(p.name||p.kind||p.id.slice(0,6))+'</option>').join('')+'</select></label></div></div>').join('');
+    assetsList.querySelectorAll<HTMLButtonElement>('[data-asset-del]').forEach(btn=>btn.addEventListener('click', ()=>{ removeAssetRecord(btn.dataset.assetDel!); }));
+    assetsList.querySelectorAll<HTMLInputElement>('[data-asset-name]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAssetRecord(inp.dataset.assetName!, { name: inp.value }); }));
+    assetsList.querySelectorAll<HTMLInputElement>('[data-asset-license]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAssetRecord(inp.dataset.assetLicense!, { license: inp.value }); }));
+    agentsList.querySelectorAll<HTMLButtonElement>('[data-agent-del]').forEach(btn=>btn.addEventListener('click', ()=>{ removeAgentInstance(btn.dataset.agentDel!); }));
+    agentsList.querySelectorAll<HTMLInputElement>('[data-agent-enabled]').forEach(cb=>cb.addEventListener('change', ()=>{ updateAgentInstance(cb.dataset.agentEnabled!, { enabled: cb.checked }); }));
+    agentsList.querySelectorAll<HTMLInputElement>('[data-agent-speed]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAgentInstance(inp.dataset.agentSpeed!, { speed: Number(inp.value) }); }));
+    agentsList.querySelectorAll<HTMLInputElement>('[data-agent-offset]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAgentInstance(inp.dataset.agentOffset!, { pathOffset: Number(inp.value) } as any); }));
+    agentsList.querySelectorAll<HTMLSelectElement>('[data-agent-path]').forEach(sel=>sel.addEventListener('change', ()=>{ updateAgentInstance(sel.dataset.agentPath!, { pathId: sel.value || undefined }); }));
+    agentsList.querySelectorAll<HTMLSelectElement>('[data-agent-prop]').forEach(sel=>sel.addEventListener('change', ()=>{ updateAgentInstance(sel.dataset.agentProp!, { propId: sel.value || undefined }); }));
+  }
+
+  // Model animation
+  const modelAnimName = panel.querySelector<HTMLElement>('[data-model-anim-name]')!;
+  const modelClip = panel.querySelector<HTMLSelectElement>('[data-model-clip]')!;
+  const modelAnimSpeed = panel.querySelector<HTMLInputElement>('[data-model-anim-speed]')!;
+  const remapFrom = panel.querySelector<HTMLInputElement>('[data-remap-from]')!;
+  const remapTo = panel.querySelector<HTMLInputElement>('[data-remap-to]')!;
+  const remapList = panel.querySelector<HTMLElement>('[data-remap-list]')!;
+  const modelBones = panel.querySelector<HTMLElement>('[data-model-bones]')!;
+  modelClip.addEventListener('change', () => { const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any; if (p) updateProp(p.id, { clipName: modelClip.value || undefined }); });
+  modelAnimSpeed.addEventListener('change', () => { const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any; if (p) updateProp(p.id, { animationSpeed: Number(modelAnimSpeed.value) || 1 }); });
+  panel.querySelector('[data-remap-add]')?.addEventListener('click', () => {
+    const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
+    if (!p || !remapFrom.value.trim() || !remapTo.value.trim()) return;
+    const map = { ...(p.animationRemap||{}) , [remapFrom.value.trim()]: remapTo.value.trim() };
+    updateProp(p.id, { animationRemap: map });
+    remapFrom.value=''; remapTo.value='';
+  });
+  panel.querySelector('[data-remap-apply]')?.addEventListener('click', () => {
+    const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
+    if (!p) return;
+    window.dispatchEvent(new CustomEvent('studio:apply-animation-remap', { detail: { propId: p.id } }));
+  });
+  panel.querySelector('[data-remap-reset]')?.addEventListener('click', () => {
+    const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
+    if (!p) return;
+    updateProp(p.id, { animationRemap: {} });
+    window.dispatchEvent(new CustomEvent('studio:apply-animation-remap', { detail: { propId: p.id } }));
+  });
+  panel.querySelector('[data-remap-auto]')?.addEventListener('click', () => {
+    const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
+    if (!p) return;
+    const bones: string[] = Array.isArray((p as any).animationBones) ? (p as any).animationBones : [];
+    const map: Record<string,string> = { ...(p.animationRemap||{}) };
+    const pairs: [RegExp,string][] = [[/mixamorig:?Hips/i,'hips'],[/mixamorig:?Spine/i,'spine'],[/mixamorig:?Head/i,'head'],[/mixamorig:?LeftArm/i,'upperArmL'],[/mixamorig:?RightArm/i,'upperArmR'],[/mixamorig:?LeftForeArm/i,'lowerArmL'],[/mixamorig:?RightForeArm/i,'lowerArmR'],[/mixamorig:?LeftUpLeg/i,'upperLegL'],[/mixamorig:?RightUpLeg/i,'upperLegR'],[/mixamorig:?LeftLeg/i,'lowerLegL'],[/mixamorig:?RightLeg/i,'lowerLegR']];
+    for (const b of bones) { for (const [re,to] of pairs) { if (re.test(b)) map[b] = to; } }
+    updateProp(p.id, { animationRemap: map });
+  });
+  function renderModelAnim() {
+    const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
+    if (!p || p.kind !== 'model') { modelAnimName.textContent = 'Select a model prop to configure clips/remap.'; modelClip.innerHTML = '<option value="">(auto)</option>'; remapList.textContent=''; modelBones.textContent=''; return; }
+    modelAnimName.textContent = 'Model: ' + p.name;
+    const clips = Array.isArray((p as any).animationClips) ? (p as any).animationClips : [];
+    modelClip.innerHTML = '<option value="">(auto)</option>' + clips.map((c:string)=>'<option value="'+c+'" '+(p.clipName===c?'selected':'')+'>'+c+'</option>').join('');
+    if (document.activeElement !== modelAnimSpeed) modelAnimSpeed.value = String(p.animationSpeed ?? 1);
+    const bones = Array.isArray((p as any).animationBones) ? (p as any).animationBones : [];
+    modelBones.textContent = bones.length ? ('Bones: ' + bones.slice(0,30).join(', ') + (bones.length>30?' ...':'')) : 'Bones: (load model to detect)';
+    const remap = p.animationRemap || {};
+    remapList.innerHTML = Object.keys(remap).length ? Object.entries(remap).map(([k,v])=>'<div>'+k+' -> '+String(v)+'</div>').join('') : '<span class="muted">No remap entries.</span>';
+  }
+
   return () => {
+    renderLists();
+    renderModelAnim();
     const st = getState().settings;
     if (document.activeElement !== bg) bg.value = st.background;
     if (document.activeElement !== exposure) exposure.value = String(st.exposure);
@@ -616,6 +808,13 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== hdriIntensity) hdriIntensity.value = String(st.environment?.hdriIntensity ?? 1);
     if (document.activeElement !== hdriIntensityN) hdriIntensityN.value = String(st.environment?.hdriIntensity ?? 1);
     if (document.activeElement !== hdriUrl) hdriUrl.value = (st.environment?.hdriDataUrl && !st.environment.hdriDataUrl.startsWith('data:')) ? st.environment.hdriDataUrl : '';
+    if (document.activeElement !== tod) tod.value = String(st.environment?.timeOfDay ?? 12);
+    if (document.activeElement !== todN) todN.value = String(st.environment?.timeOfDay ?? 12);
+    if (document.activeElement !== weather) weather.value = (st.environment?.weather || 'clear');
+    if (document.activeElement !== wind) wind.value = String(st.environment?.wind ?? 0.2);
+    if (document.activeElement !== windN) windN.value = String(st.environment?.wind ?? 0.2);
+    const particleCount = panel.querySelector<HTMLElement>('[data-particle-count]');
+    if (particleCount) particleCount.textContent = `Emitters: ${(((getState() as any).particles)||[]).length}`;
     const t = getState().terrain;
     terrainEnabled.checked = !!t.enabled;
     if (document.activeElement !== terrainWidth) terrainWidth.value = String(t.width);

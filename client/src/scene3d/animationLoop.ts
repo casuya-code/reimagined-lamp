@@ -20,13 +20,42 @@ export function applyPose(figure: Figure, time: number) {
 }
 
 export function applyPropPoses(propObjects: Map<string, THREE.Object3D>, time: number) {
+  const state = getState();
   const poses = samplePropsAt(time);
   for (const [id, obj] of propObjects.entries()) {
     const t = poses[id];
     if (!t) continue;
     obj.position.set(t.position[0], t.position[1], t.position[2]);
     obj.rotation.set(t.rotation[0], t.rotation[1], t.rotation[2]);
-    obj.scale.set(t.scale[0], t.scale[1], t.scale[2]);
+    // For instanced props, base scale stays 1; per-instance scales are applied to matrices.
+    if ((obj as any).isInstancedMesh) {
+      obj.scale.set(1, 1, 1);
+      const prop = state.props.find((p) => p.id === id) as any;
+      const instances = Array.isArray(prop?.instances) ? prop.instances : [];
+      const mesh = obj as unknown as THREE.InstancedMesh;
+      const dummy = new THREE.Object3D();
+      const max = Math.max(1, instances.length);
+      // If instance count differs, matrices may be stale but count is fixed at creation; clamp.
+      const count = Math.min(mesh.count, max);
+      for (let i = 0; i < count; i++) {
+        const inst = instances[i];
+        if (!inst || inst.visible === false) {
+          dummy.position.set(999999, 999999, 999999);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(0.0001, 0.0001, 0.0001);
+        } else {
+          dummy.position.set(inst.position?.[0] ?? 0, inst.position?.[1] ?? 0, inst.position?.[2] ?? 0);
+          dummy.rotation.set(inst.rotation?.[0] ?? 0, inst.rotation?.[1] ?? 0, inst.rotation?.[2] ?? 0);
+          const s = inst.scale || [1, 1, 1];
+          dummy.scale.set(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
+        }
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    } else {
+      obj.scale.set(t.scale[0], t.scale[1], t.scale[2]);
+    }
   }
 }
 

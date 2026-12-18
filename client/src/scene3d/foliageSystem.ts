@@ -81,7 +81,7 @@ export function buildFoliageGroup(systems: FoliageSystem[], terrain: TerrainSett
   return group;
 }
 
-export function updateFoliageBillboards(group: THREE.Group, cameraPosition: THREE.Vector3) {
+export function updateFoliageBillboards(group: THREE.Group, cameraPosition: THREE.Vector3, time = 0, wind = 0) {
   const billboards = ((group.userData as any).billboards || []) as BillboardInstance[];
   if (!billboards.length) return;
   const dummy = new THREE.Object3D();
@@ -91,8 +91,9 @@ export function updateFoliageBillboards(group: THREE.Group, cameraPosition: THRE
       const x = b.positions[i * 3];
       const y = b.positions[i * 3 + 1];
       const z = b.positions[i * 3 + 2];
+      const sway = Math.sin(time * (0.8 + wind * 0.6) + i * 0.37) * 0.03 * wind;
       dummy.position.set(x, y, z);
-      dummy.rotation.set(0, Math.atan2(cameraPosition.x - x, cameraPosition.z - z), 0);
+      dummy.rotation.set(sway * 0.3, Math.atan2(cameraPosition.x - x, cameraPosition.z - z), sway);
       dummy.scale.setScalar(b.scales[i]);
       dummy.updateMatrix();
       b.mesh.setMatrixAt(i, dummy.matrix);

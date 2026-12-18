@@ -20,6 +20,8 @@ export function mountPhysicsPanel(root: HTMLElement) {
         <div class="field"><label>Ground Y</label><input type="number" step="0.1" data-ground /></div>
         <div class="field"><label>Bake sec</label><input type="number" min="0.1" step="0.1" data-bake-sec value="2" /></div>
       </div>
+      <label class="inline"><input type="checkbox" data-bake-reset checked /> Reset velocities before bake</label>
+      <div class="muted small">Bake starts at current playhead and writes keyframes (no runtime velocities saved).</div>
       <div class="controls wrap">
         <button class="ghost small" data-bake>Bake to Keyframes</button>
         <button class="ghost small" data-make-dynamic>Make Selected Dynamic</button>
@@ -88,8 +90,10 @@ export function mountPhysicsPanel(root: HTMLElement) {
   damp.addEventListener('change', () => updateSelectedBody({ damping: Math.max(0, Math.min(1, Number(damp.value))) }));
 
   panel.querySelector('[data-bake]')?.addEventListener('click', () => {
-    bakePhysicsToKeyframes(Number(bakeSec.value) || 2, getState().settings.fps || 30);
-    toast('Physics baked to keyframes');
+    const reset = panel.querySelector<HTMLInputElement>('[data-bake-reset]')?.checked ?? true;
+    if (reset) resetPhysicsVelocities();
+    bakePhysicsToKeyframes(Number(bakeSec.value) || 2, getState().settings.fps || 30, { startTime: getState().currentTime, resetVelocities: reset });
+    toast('Physics baked to keyframes (runtime velocities not saved)');
   });
   panel.querySelector('[data-make-dynamic]')?.addEventListener('click', () => {
     const id = getState().selectedPropId;

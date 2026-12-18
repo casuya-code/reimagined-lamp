@@ -90,6 +90,15 @@ export interface PbrMaterial {
   uvRotation?: number;
 }
 
+export interface PropInstance {
+  id: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  color?: string;
+  visible?: boolean;
+}
+
 export interface SceneProp {
   id: string;
   name: string;
@@ -100,6 +109,21 @@ export interface SceneProp {
   material?: PbrMaterial;
   physics?: PhysicsBodyConfig;
   lodDistance?: number; // when > 0, swap to a cheap proxy beyond this camera distance
+  // instancing (Phase 2)
+  instanced?: boolean;
+  instances?: PropInstance[];
+  // animation (Phase 6)
+  clipName?: string;
+  animationSpeed?: number;
+  animationRemap?: Record<string, string>;
+}
+
+export interface ScenePath {
+  id: string;
+  name: string;
+  points: [number, number, number][];
+  closed: boolean;
+  visible?: boolean;
 }
 
 export interface PaintStroke {
@@ -231,11 +255,20 @@ export interface PostSettings {
   dofMaxBlur: number;
 }
 
+export interface MotionBlurSettings {
+  enabled: boolean;
+  samples: 4 | 8 | 16;
+  shutter: number; // degrees, 180 = one frame interval
+}
+
 export interface EnvironmentSettings {
   hdriDataUrl?: string;
   hdriEnabled: boolean;
   hdriAsBackground: boolean;
   hdriIntensity: number;
+  timeOfDay?: number; // 0..24
+  weather?: 'clear' | 'rain' | 'snow' | 'dust' | 'fog';
+  wind?: number;
 }
 
 export interface GradeSettings {
@@ -346,7 +379,7 @@ export interface LipSyncCue {
   hold: number;
 }
 
-export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint' | 'maintain-offset-prop' | 'limit-joint-rotation' | 'ik-target-prop';
+export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint' | 'maintain-offset-prop' | 'limit-joint-rotation' | 'ik-target-prop' | 'follow-path';
 export interface SceneConstraint {
   id: string;
   type: SceneConstraintType;
@@ -354,6 +387,12 @@ export interface SceneConstraint {
   joint?: string;
   propId?: string;
   polePropId?: string; // for ik-target-prop pole vector
+  pathId?: string; // for follow-path
+  speed?: number; // units/sec along path (arc length)
+  pathOffset?: number; // seconds offset
+  loopMode?: 'once' | 'loop' | 'pingPong';
+  alignToTangent?: boolean;
+  upAxis?: [number, number, number];
   offset?: [number, number, number]; // world/local offset
   min?: [number, number, number]; // radians for limit-joint-rotation
   max?: [number, number, number]; // radians for limit-joint-rotation
@@ -413,6 +452,89 @@ export interface SceneSettings {
   post: PostSettings;
   grade: GradeSettings;
   environment: EnvironmentSettings;
+  motionBlur: MotionBlurSettings;
+}
+
+export interface PropertyTrackKey {
+  id: string;
+  time: number;
+  value: number;
+  easing?: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step' | 'bezier';
+  bezier?: [number, number, number, number];
+}
+
+export interface PropertyTrack {
+  id: string;
+  target: string;   // e.g. prop:<id>, light:key, material:figure, camera
+  property: string; // e.g. position.x, intensity, roughness, fov
+  keys: PropertyTrackKey[];
+}
+
+export interface ParticleEmitter {
+  id: string;
+  name: string;
+  enabled: boolean;
+  preset: 'sparks' | 'dust' | 'pour' | 'custom';
+  seed: number;
+  rate: number; // particles/sec
+  burst: number;
+  lifetime: number;
+  speed: number;
+  spread: number; // radians
+  gravity: [number, number, number];
+  drag: number;
+  size: number;
+  color: string;
+  opacity: number;
+  position: [number, number, number];
+  direction: [number, number, number];
+  parentPropId?: string | null;
+  worldSpace: boolean;
+  startTime: number;
+  endTime: number;
+}
+
+export type NodePortType = 'float'|'int'|'bool'|'vec2'|'vec3'|'color'|'string'|'transform'|'event'|'any';
+export interface GraphNode {
+  id: string;
+  type: string;
+  label?: string;
+  x?: number;
+  y?: number;
+  props?: Record<string, any>;
+}
+export interface GraphEdge {
+  id: string;
+  fromNode: string;
+  fromPort: string;
+  toNode: string;
+  toPort: string;
+}
+export interface NodeGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface AssetRecord {
+  id: string;
+  name: string;
+  kind: 'model' | 'hdri' | 'texture' | 'audio' | 'other';
+  url?: string;
+  license?: string;
+  source?: string;
+  notes?: string;
+}
+
+export interface AgentInstance {
+  id: string;
+  name: string;
+  propId?: string; // visual representation (prop/model)
+  behavior: 'idle' | 'path' | 'wander';
+  pathId?: string;
+  speed?: number;
+  seed?: number;
+  pathOffset?: number;
+  enabled?: boolean;
 }
 
 export interface SceneData {
@@ -431,6 +553,12 @@ export interface SceneData {
   foliage?: FoliageSystem[];
   water?: WaterSettings;
   constraints?: SceneConstraint[];
+  paths?: ScenePath[];
+  tracks?: PropertyTrack[];
+  particles?: ParticleEmitter[];
+  graph?: NodeGraph;
+  assets?: AssetRecord[];
+  agents?: AgentInstance[];
   settings?: SceneSettings;
   selectedJoint?: string | null;
   props?: SceneProp[];
@@ -494,6 +622,12 @@ export interface AppState {
   foliage: FoliageSystem[];
   water: WaterSettings;
   constraints: SceneConstraint[];
+  paths: ScenePath[];
+  tracks: PropertyTrack[];
+  particles: ParticleEmitter[];
+  graph: NodeGraph;
+  assets: AssetRecord[];
+  agents: AgentInstance[];
 }
 
 export interface ProjectSummary {
@@ -516,6 +650,10 @@ export const JOINT_NAMES = [
 ] as const;
 
 export type JointName = (typeof JOINT_NAMES)[number];
+
+export function defaultMotionBlur(): MotionBlurSettings {
+  return { enabled: false, samples: 8, shutter: 180 };
+}
 
 export function defaultSettings(): SceneSettings {
   return {
@@ -549,7 +687,8 @@ export function defaultSettings(): SceneSettings {
     fog: { enabled: false, color: '#0b0d12', near: 8, far: 35, mode: 'linear', density: 0.02 },
     post: { bloomEnabled: false, bloomStrength: 0.35, bloomRadius: 0.4, bloomThreshold: 0.85, dofEnabled: false, dofFocus: 8, dofAperture: 0.00008, dofMaxBlur: 0.0035 },
     grade: defaultGrade(),
-    environment: { hdriEnabled: false, hdriAsBackground: true, hdriIntensity: 1 },
+    environment: { hdriEnabled: false, hdriAsBackground: true, hdriIntensity: 1, timeOfDay: 12, weather: 'clear', wind: 0.2 },
+    motionBlur: defaultMotionBlur(),
   };
 }
 
