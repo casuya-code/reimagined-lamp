@@ -123,6 +123,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-validate>Validate</button>
         <button class="ghost small" data-make-group>Make Group</button>
         <button class="ghost small" data-add-group>Add Group Node</button>
+        <button class="ghost small" data-open-group>Open Group</button>
+        <button class="ghost small" data-save-group>Save Group</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
       </div>
@@ -183,6 +185,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
 
   let selectedNodeId: string | null = null;
   let pendingOut: { nodeId: string; port: string } | null = null;
+  let editingGroupId: string | null = null;
   let drag: { nodeId: string; ox: number; oy: number; startX: number; startY: number } | null = null;
   let pan: { startX:number; startY:number; ox:number; oy:number } | null = null;
   let view = { x: 0, y: 0, scale: 1 };
@@ -363,6 +366,43 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     const id = addGraphNode('Group', { groupId });
     selectedNodeId = id;
     status.textContent = groupId ? `Group node added (${groupId})` : 'Group node added (set groupId in Target field).';
+  });
+  panel.querySelector('[data-open-group]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; if(!g) return;
+    const sel = (g.nodes||[]).find((n:any)=>n.id===selectedNodeId);
+    const groupId = sel?.props?.groupId || Object.keys(g.groups||{}).slice(-1)[0];
+    const def = groupId ? (g.groups||{})[groupId] : null;
+    if (!groupId || !def) { status.textContent = 'Select a Group node (or create one) with a valid groupId.'; return; }
+    // save current root graph as __root before opening
+    const groups = { ...(g.groups||{}) };
+    if (!editingGroupId) groups.__root = { id:'__root', name:'Root', nodes: JSON.parse(JSON.stringify(g.nodes||[])), edges: JSON.parse(JSON.stringify(g.edges||[])), inputs:[], outputs:[] };
+    editingGroupId = groupId;
+    setState({ graph: { ...(g||{}), nodes: JSON.parse(JSON.stringify(def.nodes||[])), edges: JSON.parse(JSON.stringify(def.edges||[])), groups } as any, dirty:true } as any);
+    status.textContent = `Editing group: ${groupId}. Use Save Group to publish back.`;
+  });
+  panel.querySelector('[data-save-group]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; if(!g) return;
+    const groups = { ...(g.groups||{}) };
+    if (editingGroupId) {
+      const inputs = (g.nodes||[]).filter((n:any)=>n.type==='GroupInput').map((_:any,i:number)=>`in${i+1}`);
+      const outputs = (g.nodes||[]).filter((n:any)=>n.type==='GroupOutput').map((_:any,i:number)=>`out${i+1}`);
+      groups[editingGroupId] = { id: editingGroupId, name: editingGroupId, nodes: JSON.parse(JSON.stringify(g.nodes||[])), edges: JSON.parse(JSON.stringify(g.edges||[])), inputs: inputs.length?inputs:['value','points','mesh'], outputs: outputs.length?outputs:['value','points','mesh'] };
+      const root = groups.__root;
+      editingGroupId = null;
+      if (root) {
+        setState({ graph: { ...(g||{}), nodes: JSON.parse(JSON.stringify(root.nodes||[])), edges: JSON.parse(JSON.stringify(root.edges||[])), groups } as any, dirty:true } as any);
+        status.textContent = 'Group saved and root graph restored.';
+      } else {
+        setState({ graph: { ...(g||{}), groups } as any, dirty:true } as any);
+        status.textContent = 'Group saved.';
+      }
+    } else {
+      // publish sockets for selected group def
+      const sel = (g.nodes||[]).find((n:any)=>n.id===selectedNodeId);
+      const gid = sel?.props?.groupId || Object.keys(groups).slice(-1)[0];
+      if (gid && groups[gid]) { groups[gid] = { ...groups[gid], inputs:['value','points','mesh'], outputs:['value','points','mesh'] }; setState({ graph: { ...g, groups } as any, dirty:true } as any); status.textContent = `Published sockets for ${gid}.`; }
+      else status.textContent = 'No group selected to save/publish.';
+    }
   });
   panel.querySelector('[data-delete]')?.addEventListener('click', () => { if (selectedNodeId) { removeGraphNode(selectedNodeId); selectedNodeId = null; } });
   panel.querySelector('[data-apply-props]')?.addEventListener('click', () => {

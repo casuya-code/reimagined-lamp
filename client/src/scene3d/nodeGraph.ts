@@ -28,34 +28,94 @@ const cleanMesh = (m: Mesh, eps=1e-5): Mesh => {
     const nf = Array.from(new Set(f.map(i=>remap[i]).filter((i)=>i!==undefined)));
     if (nf.length >= 3) out.faces.push(nf);
   }
-  // carry point-domain attrs by remap (first wins)
   const attrs = (m.attrs||{});
   out.attrs = { ...(out.attrs||{}) };
   for (const [k,val] of Object.entries(attrs)) {
     if (Array.isArray(val) && val.length === m.vertices.length) {
       const arr:any[] = new Array(out.vertices.length).fill(undefined);
       val.forEach((vv:any,i:number)=>{ const ni=remap[i]; if (ni!==undefined && arr[ni]===undefined) arr[ni]=vv; });
+      // interpolate missing from neighbors by averaging incident originals
+      for (let i=0;i<arr.length;i++){ if(arr[i]===undefined){ const srcs:number[]=[]; remap.forEach((ni,oi)=>{ if(ni===i && typeof (val as any)[oi]==='number') srcs.push(Number((val as any)[oi])); }); arr[i]=srcs.length?srcs.reduce((a,b)=>a+b,0)/srcs.length:0; } }
       out.attrs![k]=arr;
     } else out.attrs![k]=val;
   }
   return out;
 };
+const triangulateMesh = (m: Mesh): Mesh => {
+  const out = makeMesh(m.vertices.map(v=>[v[0],v[1],v[2]] as Vec3), [], JSON.parse(JSON.stringify(m.attrs||{})));
+  for (const f of m.faces) { if (f.length < 3) continue; for (let i=1;i<f.length-1;i++) out.faces.push([f[0], f[i], f[i+1]]); }
+  return out;
+};
+type Tri = { v:[Vec3,Vec3,Vec3]; n:Vec3 };
+const triNormal = (a:Vec3,b:Vec3,c:Vec3):Vec3 => { const ab=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], ac=[c[0]-a[0],c[1]-a[1],c[2]-a[2]]; const n=[ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]] as Vec3; const l=Math.hypot(n[0],n[1],n[2])||1; return [n[0]/l,n[1]/l,n[2]/l]; };
+const meshTris = (m: Mesh): Tri[] => { const tm=triangulateMesh(cleanMesh(m)); return tm.faces.map(f=>({ v:[tm.vertices[f[0]],tm.vertices[f[1]],tm.vertices[f[2]]] as [Vec3,Vec3,Vec3], n:triNormal(tm.vertices[f[0]],tm.vertices[f[1]],tm.vertices[f[2]]) })); };
+const splitTri = (tri:Tri, plane:Tri): Tri[] => {
+  const EPS=1e-5; const d=(p:Vec3)=> (p[0]-plane.v[0][0])*plane.n[0] + (p[1]-plane.v[0][1])*plane.n[1] + (p[2]-plane.v[0][2])*plane.n[2];
+  const ds=tri.v.map(d); const cls=ds.map(x=>x>EPS?1:x<-EPS?-1:0);
+  const front:number[]=[], back:number[]=[]; cls.forEach((c,i)=>{ (c>=0?front:back).push(i); (c<=0? (front.includes(i)?null:back.push(i)) : null); });
+  const F:number[]=[], B:number[]=[]; tri.v.forEach((_,i)=>{ if(cls[i]>=0) F.push(i); if(cls[i]<=0) B.push(i); });
+  if (F.length===3) return [tri];
+  if (B.length===3) return [tri];
+  const out:Tri[]=[]; const interp=(a:Vec3,b:Vec3,da:number,db:number):Vec3=>{ const t=da/(da-db||1e-9); return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]; };
+  const make=(pts:Vec3[])=>{ if(pts.length<3) return; for(let i=1;i<pts.length-1;i++){ const t:Tri={v:[pts[0],pts[i],pts[i+1]], n:triNormal(pts[0],pts[i],pts[i+1])}; out.push(t);} };
+  // general split: build front/back polygon
+  const fpts:Vec3[]=[], bpts:Vec3[]=[];
+  for(let i=0;i<3;i++){ const j=(i+1)%3; const a=tri.v[i], b=tri.v[j]; const ca=cls[i], cb=cls[j]; const da=ds[i], db=ds[j];
+    if(ca>=0) fpts.push(a); if(ca<=0) bpts.push(a);
+    if((ca>0&&cb<0)||(ca<0&&cb>0)){ const ip=interp(a,b,da,db); fpts.push(ip); bpts.push(ip); }
+  }
+  if(fpts.length>=3) make(fpts); if(bpts.length>=3) make(bpts);
+  return out.length?out:[tri];
+};
+class BSPNode {
+  plane:Tri|null=null; front:BSPNode|null=null; back:BSPNode|null=null; tris:Tri[]=[];
+  constructor(tris?:Tri[]){ if(tris?.length) this.build(tris); }
+  build(tris:Tri[]){ if(!tris.length) return; if(!this.plane) { this.plane=tris[0]; this.tris.push(tris[0]); }
+  const front:Tri[]=[], back:Tri[]=[];
+  for(let i=1;i<tris.length;i++){ const t=tris[i]; const EPS=1e-5; const d=(p:Vec3)=> (p[0]-this.plane!.v[0][0])*this.plane!.n[0] + (p[1]-this.plane!.v[0][1])*this.plane!.n[1] + (p[2]-this.plane!.v[0][2])*this.plane!.n[2];
+    const ds=t.v.map(d); const fc=ds.filter(x=>x>EPS).length; const bc=ds.filter(x=>x<-EPS).length;
+    if(!fc && !bc){ this.tris.push(t); continue; }
+    if(fc && !bc){ front.push(t); continue; }
+    if(!fc && bc){ back.push(t); continue; }
+    // spanning: split
+    const parts = splitTri(t, this.plane);
+    for(const p of parts){ const ds2=p.v.map(d); const f2=ds2.filter(x=>x>EPS).length; const b2=ds2.filter(x=>x<-EPS).length; if(f2 && !b2) front.push(p); else if(b2 && !f2) back.push(p); else this.tris.push(p); }
+  }
+  if(front.length){ this.front=this.front||new BSPNode(); this.front.build(front); }
+  if(back.length){ this.back=this.back||new BSPNode(); this.back.build(back); }
+  }
+  clipTriangles(tris:Tri[]):Tri[]{ if(!this.plane) return tris.slice(); let front:Tri[]=[], back:Tri[]=[]; for(const t of tris){ const EPS=1e-5; const d=(p:Vec3)=> (p[0]-this.plane!.v[0][0])*this.plane!.n[0] + (p[1]-this.plane!.v[0][1])*this.plane!.n[1] + (p[2]-this.plane!.v[0][2])*this.plane!.n[2]; const ds=t.v.map(d); const fc=ds.filter(x=>x>EPS).length; const bc=ds.filter(x=>x<-EPS).length; if(fc && !bc) front.push(t); else if(!fc && bc) back.push(t); else if(!fc && !bc) { front.push(t); } else { for(const p of splitTri(t,this.plane)){ const ds2=p.v.map(d); const f2=ds2.filter(x=>x>EPS).length; const b2=ds2.filter(x=>x<-EPS).length; if(b2 && !f2) back.push(p); else front.push(p); } } }
+    if(this.front) front=this.front.clipTriangles(front); if(this.back) back=this.back.clipTriangles(back); else back=[]; return front.concat(back); }
+  allTriangles():Tri[]{ let out=this.tris.slice(); if(this.front) out=out.concat(this.front.allTriangles()); if(this.back) out=out.concat(this.back.allTriangles()); return out; }
+  invert(){ for(const t of this.tris){ const tmp=t.v[1]; t.v[1]=t.v[2]; t.v[2]=tmp; t.n=[-t.n[0],-t.n[1],-t.n[2]]; } const tmp=this.front; this.front=this.back; this.back=tmp; if(this.front) this.front.invert(); if(this.back) this.back.invert(); }
+}
+const trisToMesh = (tris:Tri[]): Mesh => { const out=makeMesh([],[],{}); for(const t of tris){ const base=out.vertices.length; out.vertices.push([t.v[0][0],t.v[0][1],t.v[0][2]],[t.v[1][0],t.v[1][1],t.v[1][2]],[t.v[2][0],t.v[2][1],t.v[2][2]]); out.faces.push([base,base+1,base+2]); } return cleanMesh(out); };
+const cloneTris = (tris:Tri[]) => tris.map(t=>({ v:[[...t.v[0]],[...t.v[1]],[...t.v[2]]] as [Vec3,Vec3,Vec3], n:[...t.n] as Vec3 }));
+const booleanMesh = (a:Mesh,b:Mesh,op:'union'|'difference'|'intersect'): Mesh => {
+  const A=meshTris(a), B=meshTris(b); if(!A.length) return cleanMesh(b); if(!B.length) return cleanMesh(a);
+  const aBsp=new BSPNode(cloneTris(A));
+  const bBsp=new BSPNode(cloneTris(B));
+  let out:Tri[]=[];
+  if (op==='union') {
+    out = bBsp.clipTriangles(cloneTris(A)).concat(aBsp.clipTriangles(cloneTris(B)));
+  } else if (op==='difference') {
+    const b2 = new BSPNode(cloneTris(B)); b2.invert();
+    const aOutsideB = b2.clipTriangles(cloneTris(A));
+    const bInsideA = aBsp.clipTriangles(cloneTris(B)).map(t=>({ v:[t.v[0],t.v[2],t.v[1]] as [Vec3,Vec3,Vec3], n:[-t.n[0],-t.n[1],-t.n[2]] as Vec3 }));
+    out = aOutsideB.concat(bInsideA);
+  } else {
+    const a2 = new BSPNode(cloneTris(A)); a2.invert();
+    const b2 = new BSPNode(cloneTris(B)); b2.invert();
+    const aInB = b2.clipTriangles(cloneTris(A));
+    const bInA = a2.clipTriangles(cloneTris(B));
+    out = aInB.concat(bInA);
+  }
+  return trisToMesh(out);
+};
 const mergeMeshes = (a?: Mesh|null, b?: Mesh|null, op:'union'|'difference'|'intersect'='union'): Mesh => {
   const A=a?cleanMesh(cloneMesh(a)):makeMesh(); const B=b?cleanMesh(cloneMesh(b)):makeMesh();
-  if (op === 'difference') {
-    // practical non-manifold-safe difference: keep A faces, drop faces whose centroid is inside B bbox
-    const bb = { min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity] };
-    for (const v of B.vertices) { for(let k=0;k<3;k++){ bb.min[k]=Math.min(bb.min[k],v[k]); bb.max[k]=Math.max(bb.max[k],v[k]); } }
-    const inside = (p:Vec3)=> p[0]>=bb.min[0]&&p[0]<=bb.max[0]&&p[1]>=bb.min[1]&&p[1]<=bb.max[1]&&p[2]>=bb.min[2]&&p[2]<=bb.max[2];
-    A.faces = A.faces.filter(f=>{ const c=f.reduce((acc,i)=>[acc[0]+A.vertices[i][0]/f.length,acc[1]+A.vertices[i][1]/f.length,acc[2]+A.vertices[i][2]/f.length] as Vec3,[0,0,0] as Vec3); return !inside(c); });
-    return cleanMesh(A);
-  }
-  if (op === 'intersect') {
-    const bb = { min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity] };
-    for (const v of B.vertices) { for(let k=0;k<3;k++){ bb.min[k]=Math.min(bb.min[k],v[k]); bb.max[k]=Math.max(bb.max[k],v[k]); } }
-    const inside = (p:Vec3)=> p[0]>=bb.min[0]&&p[0]<=bb.max[0]&&p[1]>=bb.min[1]&&p[1]<=bb.max[1]&&p[2]>=bb.min[2]&&p[2]<=bb.max[2];
-    A.faces = A.faces.filter(f=>{ const c=f.reduce((acc,i)=>[acc[0]+A.vertices[i][0]/f.length,acc[1]+A.vertices[i][1]/f.length,acc[2]+A.vertices[i][2]/f.length] as Vec3,[0,0,0] as Vec3); return inside(c); });
-    return cleanMesh(A);
+  if (op !== 'union' || (A.faces.length && B.faces.length)) {
+    try { return booleanMesh(A,B,op); } catch { /* fall back below */ }
   }
   const off=A.vertices.length;
   A.vertices.push(...B.vertices);
@@ -92,7 +152,9 @@ const extrudeMesh = (m: Mesh, amount=0.5, selection?:any): Mesh => {
     return makeMesh([...base.vertices, ...top], base.vertices.map((_,i)=>[i, i+base.vertices.length]), base.attrs||{});
   }
   const sel = selectFaces(base, selection);
-  const out = makeMesh(base.vertices.map(v=>[v[0],v[1],v[2]] as Vec3), [], JSON.parse(JSON.stringify(base.attrs||{})));
+  const out = makeMesh(base.vertices.map(v=>[v[0],v[1],v[2]] as Vec3), [], {});
+  // preserve non-point attrs
+  for (const [k,v] of Object.entries(base.attrs||{})) { if (!(Array.isArray(v) && (v as any[]).length===base.vertices.length)) (out.attrs as any)[k]=v; }
   const addV = (v:Vec3)=>{ out.vertices.push(v); return out.vertices.length-1; };
   for (let fi=0; fi<base.faces.length; fi++) {
     const f = base.faces[fi];
@@ -106,7 +168,8 @@ const extrudeMesh = (m: Mesh, amount=0.5, selection?:any): Mesh => {
 };
 const bevelMesh = (m: Mesh, amount=0.1, selection?:any): Mesh => {
   const base = cleanMesh(cloneMesh(m));
-  const out = makeMesh([], [], JSON.parse(JSON.stringify(base.attrs||{})));
+  const out = makeMesh([], [], {});
+  for (const [k,v] of Object.entries(base.attrs||{})) { if (!(Array.isArray(v) && (v as any[]).length===base.vertices.length)) (out.attrs as any)[k]=v; }
   const addV = (v:Vec3)=>{ out.vertices.push(v); return out.vertices.length-1; };
   const sel = selectFaces(base, selection);
   for (let fi=0; fi<base.faces.length; fi++) {
