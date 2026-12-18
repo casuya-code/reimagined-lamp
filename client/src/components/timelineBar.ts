@@ -18,7 +18,7 @@
 } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
-export function mountTimelineBar(root: HTMLElement) {
+export function mountTimelineBar(root: HTMLElement, opts?: { getWaveform?: () => { peaks: number[]; duration: number } | null }) {
   const panel = document.createElement('div');
   panel.className = 'panel timeline';
   panel.innerHTML = `
@@ -47,6 +47,7 @@ export function mountTimelineBar(root: HTMLElement) {
         <div class="tl-track-inner" data-track-inner>
           <div class="tl-ruler" data-ruler></div>
           <div class="timeline-track-wrap tl-track">
+            <canvas class="tl-wave" data-wave></canvas>
             <div class="tl-range" data-range-bg></div>
             <input type="range" min="0" max="10" step="0.01" value="0" data-time />
             <div class="keyframe-markers" data-markers></div>
@@ -109,6 +110,7 @@ export function mountTimelineBar(root: HTMLElement) {
   const ruler = panel.querySelector<HTMLElement>('[data-ruler]')!;
   const rangeBg = panel.querySelector<HTMLElement>('[data-range-bg]')!;
   const trackScroll = panel.querySelector<HTMLElement>('[data-track-scroll]')!;
+  const wave = panel.querySelector<HTMLCanvasElement>('[data-wave]')!;
 
   range.addEventListener('input', () => {
     setState({ currentTime: Number(range.value), playing: false });
@@ -255,6 +257,41 @@ export function mountTimelineBar(root: HTMLElement) {
     if (!s.keyframes.length) list.textContent = 'none';
   }
 
+  function renderWave() {
+    const wf = opts?.getWaveform?.() || null;
+    const rect = trackInner.getBoundingClientRect();
+    const w = Math.max(300, Math.floor(rect.width || 600));
+    const h = 44;
+    if (wave.width !== w || wave.height !== h) { wave.width = w; wave.height = h; }
+    const ctx = wave.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    if (!wf || !wf.peaks.length) {
+      ctx.fillStyle = 'rgba(255,255,255,0.03)';
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+    const mid = h / 2;
+    ctx.fillStyle = 'rgba(106,166,255,0.10)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(122,190,255,0.75)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const peaks = wf.peaks;
+    for (let x = 0; x < w; x++) {
+      const i = Math.min(peaks.length - 1, Math.floor((x / w) * peaks.length));
+      const amp = Math.max(0.02, peaks[i] || 0) * (mid - 3);
+      ctx.moveTo(x + 0.5, mid - amp);
+      ctx.lineTo(x + 0.5, mid + amp);
+    }
+    ctx.stroke();
+    // playhead
+    const s = getState();
+    const x = (Math.max(0, Math.min(s.duration, s.currentTime)) / Math.max(0.001, s.duration)) * w;
+    ctx.strokeStyle = 'rgba(255,220,120,0.9)';
+    ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke();
+  }
+
   function renderRuler() {
     const s = getState();
     const dur = Math.max(1, s.duration);
@@ -290,6 +327,7 @@ export function mountTimelineBar(root: HTMLElement) {
     if (document.activeElement !== kfTimeInput) kfTimeInput.value = (currentKf?.time ?? s.currentTime).toFixed(2);
     applyZoom();
     renderRuler();
+    renderWave();
     renderMarkers();
   };
   (update as any).dispose = () => {

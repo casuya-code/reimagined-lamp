@@ -34,7 +34,8 @@
 .tl-track{padding:8px 0 4px}
 .timeline input[type=range]{width:100%;margin:0;position:relative;z-index:2}
 .timeline-track-wrap{position:relative;padding:8px 0 4px}
-.tl-range{position:absolute;top:8px;bottom:4px;background:rgba(106,166,255,.10);border-left:1px solid rgba(106,166,255,.35);border-right:1px solid rgba(106,166,255,.35);border-radius:4px;z-index:0}
+.tl-wave{position:absolute;left:0;top:8px;width:100%;height:44px;border-radius:4px;z-index:0;pointer-events:none;opacity:.95}
+.tl-range{position:absolute;top:8px;bottom:4px;background:rgba(106,166,255,.10);border-left:1px solid rgba(106,166,255,.35);border-right:1px solid rgba(106,166,255,.35);border-radius:4px;z-index:1}
 .keyframe-markers{position:absolute;left:0;right:0;top:2px;height:14px;pointer-events:none;z-index:3}
 .kf-marker{position:absolute;top:0;transform:translateX(-50%);width:10px;height:14px;border-radius:2px;border:1px solid #94aee8;background:var(--accent);cursor:pointer;padding:0;pointer-events:auto}
 .kf-marker.active{background:var(--accent-2);box-shadow:0 0 0 2px rgba(111,232,201,.15);border-color:#9ff0df}

@@ -851,6 +851,7 @@ export async function mountStudio(root: HTMLElement) {
       <details class="toolbar-more">
         <summary class="btn ghost small">Export</summary>
         <div class="toolbar-more-menu">
+          <button class="ghost small" data-action="toggle-export-settings" title="Export settings">Export Settings</button>
           <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">Cam Key</button>
           <button class="ghost small" data-action="add-shot" title="Save current camera/time as shot">Shot+</button>
           <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
@@ -992,7 +993,63 @@ export async function mountStudio(root: HTMLElement) {
     pendingSticker = true; paintStatus.textContent = 'Sticker armed: click on the selected part to place it.';
   });
 
-  const updateTimeline = mountTimelineBar(overlay);
+  const exportPanel = document.createElement('div');
+  exportPanel.className = 'panel export-panel';
+  exportPanel.style.cssText = 'top:68px;right:350px;width:300px;display:none;z-index:35;';
+  exportPanel.innerHTML = `
+    <header data-handle><span>Export Settings</span><span class="panel-sub">Output</span></header>
+    <div class="body">
+      <div class="axis-grid" style="margin-bottom:8px;"><label>Aspect</label>
+        <select data-exp-aspect><option value="free">Free (viewport)</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="2.39:1">2.39:1</option></select>
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;"><label>Size preset</label>
+        <select data-exp-preset><option value="viewport">Viewport</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="custom">Custom</option></select>
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;"><label>W x H</label><input type="number" min="64" max="4096" step="1" data-exp-w /><input type="number" min="64" max="4096" step="1" data-exp-h /></div>
+      <div class="axis-grid" style="margin-bottom:8px;"><label>FPS</label><input type="number" min="1" max="60" step="1" data-exp-fps /><span class="muted small">Seq/MP4</span></div>
+      <label class="inline" style="margin-bottom:8px;"><input type="checkbox" data-exp-safe /> Safe frames overlay</label>
+      <div class="muted small" style="margin-bottom:8px;">PNG Sequence + MP4 use the timeline range. MP4 audio mux is best-effort (browser codec support).</div>
+      <div class="controls wrap">
+        <button class="ghost small" data-exp-png>PNG</button>
+        <button class="ghost small" data-exp-seq>Sequence</button>
+        <button class="ghost small" data-exp-mp4>MP4</button>
+      </div>
+    </div>`;
+  overlay.appendChild(exportPanel);
+  makePanelDraggable(exportPanel, exportPanel.querySelector<HTMLElement>('[data-handle]')!);
+  const expAspect = exportPanel.querySelector<HTMLSelectElement>('[data-exp-aspect]')!;
+  const expPreset = exportPanel.querySelector<HTMLSelectElement>('[data-exp-preset]')!;
+  const expW = exportPanel.querySelector<HTMLInputElement>('[data-exp-w]')!;
+  const expH = exportPanel.querySelector<HTMLInputElement>('[data-exp-h]')!;
+  const expFps = exportPanel.querySelector<HTMLInputElement>('[data-exp-fps]')!;
+  const expSafe = exportPanel.querySelector<HTMLInputElement>('[data-exp-safe]')!;
+  const applyExpPreset = (preset: string) => {
+    const aspect = getState().settings.renderAspect || '16:9';
+    const ratio = aspect === '4:3' ? 4/3 : aspect === '1:1' ? 1 : aspect === '2.39:1' ? 2.39 : 16/9;
+    const h = preset === '720p' ? 720 : preset === '1080p' ? 1080 : preset === '1440p' ? 1440 : (getState().settings.exportHeight ?? 1080);
+    const w = Math.round(h * ratio);
+    setState({ settings: { ...getState().settings, exportPreset: preset as any, exportWidth: preset === 'custom' ? (Number(expW.value)||1920) : w, exportHeight: preset === 'custom' ? (Number(expH.value)||1080) : h }, dirty: true });
+  };
+  expAspect.addEventListener('change', () => { setState({ settings: { ...getState().settings, renderAspect: expAspect.value as any }, dirty: true }); syncGuides(); });
+  expPreset.addEventListener('change', () => applyExpPreset(expPreset.value));
+  expW.addEventListener('input', () => setState({ settings: { ...getState().settings, exportPreset:'custom', exportWidth: Math.max(64, Math.min(4096, Number(expW.value)||1920)) }, dirty: true }));
+  expH.addEventListener('input', () => setState({ settings: { ...getState().settings, exportPreset:'custom', exportHeight: Math.max(64, Math.min(4096, Number(expH.value)||1080)) }, dirty: true }));
+  expFps.addEventListener('input', () => setState({ settings: { ...getState().settings, fps: Math.max(1, Math.min(60, Number(expFps.value)||30)) }, dirty: true }));
+  expSafe.addEventListener('change', () => { setState({ settings: { ...getState().settings, safeFramesEnabled: expSafe.checked }, dirty: true }); syncGuides(); });
+  exportPanel.querySelector('[data-exp-png]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-png"]') as HTMLButtonElement | null)?.click());
+  exportPanel.querySelector('[data-exp-seq]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-seq"]') as HTMLButtonElement | null)?.click());
+  exportPanel.querySelector('[data-exp-mp4]')?.addEventListener('click', () => (topbar.querySelector('[data-action="export-mp4"]') as HTMLButtonElement | null)?.click());
+  function syncExportPanel() {
+    const st = getState().settings;
+    if (document.activeElement !== expAspect) expAspect.value = st.renderAspect || '16:9';
+    if (document.activeElement !== expPreset) expPreset.value = st.exportPreset || 'viewport';
+    if (document.activeElement !== expW) expW.value = String(st.exportWidth ?? 1920);
+    if (document.activeElement !== expH) expH.value = String(st.exportHeight ?? 1080);
+    if (document.activeElement !== expFps) expFps.value = String(st.fps ?? 30);
+    expSafe.checked = !!st.safeFramesEnabled;
+  };
+
+  const updateTimeline = mountTimelineBar(overlay, { getWaveform: () => audioWaveform });
   const updateInspector = mountInspectorPanel(overlay);
   const projectsPanel = mountProjectsPanel(overlay);
   const updateHierarchy = mountHierarchyPanel(overlay);
@@ -1410,6 +1467,7 @@ export async function mountStudio(root: HTMLElement) {
     setActive('toggle-story', overlay.querySelector<HTMLElement>('.story-panel')?.style.display !== 'none');
     setActive('toggle-morph', overlay.querySelector<HTMLElement>('.morph-panel')?.style.display !== 'none');
     setActive('toggle-safe-frames', !!s.settings.safeFramesEnabled);
+    setActive('toggle-export-settings', exportPanel.style.display !== 'none');
     setActive('tool-paint', s.tool === 'paint');
     setActive('tool-translate', s.tool === 'translate');
     setActive('tool-rotate', s.tool === 'rotate');
@@ -1872,6 +1930,7 @@ export async function mountStudio(root: HTMLElement) {
     updateStoryCue(getState().currentTime);
     syncGuides();
     syncPanels();
+    syncExportPanel();
     syncSelectionRing();
     syncGizmo();
     syncOnionSkins();
@@ -1899,16 +1958,54 @@ export async function mountStudio(root: HTMLElement) {
   audioEl.preload = 'auto';
   audioEl.loop = false;
   let lastAudioSrc = '';
+  let audioWaveform: { peaks: number[]; duration: number } | null = null;
+  let audioWaveformKey = '';
+  async function ensureAudioWaveform(dataUrl: string) {
+    if (!dataUrl || audioWaveformKey === dataUrl) return;
+    const key = dataUrl;
+    audioWaveformKey = key;
+    try {
+      const res = await fetch(await resolveAssetUrl(dataUrl) || dataUrl);
+      const buf = await res.arrayBuffer();
+      const Ctx: any = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!Ctx) return;
+      const ctxA = new Ctx();
+      const decoded: AudioBuffer = await ctxA.decodeAudioData(buf.slice(0));
+      const samples = decoded.length;
+      const buckets = 600;
+      const peaks: number[] = new Array(buckets).fill(0);
+      const channels = decoded.numberOfChannels;
+      for (let c = 0; c < channels; c++) {
+        const data = decoded.getChannelData(c);
+        for (let i = 0; i < buckets; i++) {
+          const start = Math.floor((i / buckets) * samples);
+          const end = Math.max(start + 1, Math.floor(((i + 1) / buckets) * samples));
+          let peak = 0;
+          const step = Math.max(1, Math.floor((end - start) / 200));
+          for (let j = start; j < end; j += step) peak = Math.max(peak, Math.abs(data[j] || 0));
+          peaks[i] = Math.max(peaks[i], peak);
+        }
+      }
+      if (audioWaveformKey !== key) { try { await ctxA.close(); } catch {} return; }
+      audioWaveform = { peaks, duration: decoded.duration };
+      try { await ctxA.close(); } catch {}
+    } catch {
+      if (audioWaveformKey === key) audioWaveform = null;
+    }
+  }
 
   async function syncAudio(s = getState()) {
     const a = s.audio;
     if (!a || !a.dataUrl) {
       if (!audioEl.paused) audioEl.pause();
+      audioWaveform = null;
+      audioWaveformKey = '';
       return;
     }
     if (lastAudioSrc !== a.dataUrl) {
       const requested = a.dataUrl;
       lastAudioSrc = requested;
+      void ensureAudioWaveform(requested);
       const resolved = await resolveAssetUrl(requested);
       if (lastAudioSrc !== requested) return; // changed while resolving
       audioEl.src = resolved || requested;
@@ -2215,7 +2312,7 @@ export async function mountStudio(root: HTMLElement) {
     if (show && preset) Object.assign(el.style, preset);
   };
   const hideFloatingPanels = () => {
-    ['.material-panel','.camera-timeline-panel','.story-panel','.morph-panel','.graph-panel','.paint-panel','.nla-panel','.physics-panel','.plugin-panel','.collab-panel','.weight-paint-panel']
+    ['.material-panel','.camera-timeline-panel','.story-panel','.morph-panel','.graph-panel','.paint-panel','.nla-panel','.physics-panel','.plugin-panel','.collab-panel','.weight-paint-panel','.export-panel']
       .forEach((sel) => showPanel(sel, false));
   };
   const applyLayout = (name: 'focus' | 'animate' | 'scene') => {
@@ -2262,6 +2359,11 @@ export async function mountStudio(root: HTMLElement) {
     setState({ settings: { ...getState().settings, safeFramesEnabled: on }, dirty: true });
     syncGuides();
     toast(on ? 'Safe frames on' : 'Safe frames off');
+  });
+  topbar.querySelector('[data-action="toggle-export-settings"]')?.addEventListener('click', () => {
+    const show = exportPanel.style.display === 'none';
+    exportPanel.style.display = show ? '' : 'none';
+    if (show) Object.assign(exportPanel.style, { top:'68px', right:'350px', left:'auto', bottom:'auto' });
   });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
@@ -2689,6 +2791,7 @@ export async function mountStudio(root: HTMLElement) {
   syncPropLods();
   applySceneConstraints();
   syncPanels();
+  syncExportPanel();
   updateTimeline();
   updateInspector();
   updateHierarchy();
