@@ -34,6 +34,10 @@ export function mountGraphPanel(root: HTMLElement) {
             <option value="bezier">bezier</option>
           </select>
         </label>
+        <button class="ghost small" data-add-key>Add Key</button>
+        <button class="ghost small danger-text" data-del-key>Delete Key</button>
+        <button class="ghost small" data-ease-smooth>Smooth</button>
+        <button class="ghost small" data-ease-linear>Linear</button>
       </div>
       <div data-bezier-wrap style="margin-top:8px;display:none;">
         <div class="muted small" style="margin-bottom:4px;">Bezier handles (drag points)</div>
@@ -249,6 +253,23 @@ export function mountGraphPanel(root: HTMLElement) {
     const v = easingSel.value as any;
     setKeyframeEasing(kf.id, v, v === 'bezier' ? (kf.bezier || [0.25,0.1,0.25,1]) : undefined);
   });
+  panel.querySelector('[data-add-key]')?.addEventListener('click', () => {
+    if (sourceSel.value === 'track') { selLabel.textContent = 'Track key: use Scene panel Key at Time / property track tools.'; return; }
+    captureKeyframe(getState().currentTime);
+    selLabel.textContent = `Added key at ${getState().currentTime.toFixed(2)}s`;
+  });
+  panel.querySelector('[data-del-key]')?.addEventListener('click', () => {
+    if (sourceSel.value === 'track' && selectedTrackKey) {
+      removePropertyTrackKey(selectedTrackKey.trackId, selectedTrackKey.keyId);
+      selectedTrackKey = null; selLabel.textContent = 'Selected track key deleted'; return;
+    }
+    if (!selected) return;
+    deleteKeyframeById(selected.keyframeId);
+    selected = null;
+    selLabel.textContent = 'Selected key deleted';
+  });
+  panel.querySelector('[data-ease-smooth]')?.addEventListener('click', () => { if (!selected) return; setKeyframeEasing(selected.keyframeId, 'bezier', [0.25,0.1,0.25,1]); });
+  panel.querySelector('[data-ease-linear]')?.addEventListener('click', () => { if (!selected) return; setKeyframeEasing(selected.keyframeId, 'linear'); });
 
   function getSelectedKeyframe() {
     if (!selected) return null;
