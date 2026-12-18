@@ -711,6 +711,7 @@ export async function mountStudio(root: HTMLElement) {
         <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
         <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
         <button class="ghost small" data-action="export-webm" title="Export video (MP4 when supported, else WebM)">Video</button>
+        <button class="ghost small danger-text" data-action="export-cancel" title="Cancel active export" style="display:none;">Cancel Export</button>
         <label class="btn ghost small file-btn" title="Import GLB as prop">Import<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
         <label class="btn ghost small file-btn" title="Import audio track">Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
       </div>
@@ -801,6 +802,18 @@ export async function mountStudio(root: HTMLElement) {
   const paintStatus = paintPanel.querySelector<HTMLElement>('[data-paint-status]')!;
   let pendingSticker = false;
   let exporting = false;
+  let exportCancelRequested = false;
+  const exportCancelBtn = topbar.querySelector<HTMLButtonElement>('[data-action="export-cancel"]');
+  const setExportingUi = (on: boolean) => {
+    exporting = on;
+    if (exportCancelBtn) exportCancelBtn.style.display = on ? '' : 'none';
+    if (!on) exportCancelRequested = false;
+  };
+  exportCancelBtn?.addEventListener('click', () => {
+    if (!exporting) return;
+    exportCancelRequested = true;
+    toast('Cancel requested…', 'info');
+  });
   paintPanel.querySelector('[data-paint-undo]')?.addEventListener('click', () => {
     const j = getState().selectedJoint; if (!j) return toast('Select a body part first');
     if (!undoLastPaintStroke(j)) toast('No stroke to undo');
@@ -1879,14 +1892,14 @@ export async function mountStudio(root: HTMLElement) {
   });
   topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', () => {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
-    exporting = true;
+    setExportingUi(true);
     const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
     applyCameraFromState(true);
     renderFrame();
     exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
     endExportRender();
-    exporting = false;
+    setExportingUi(false);
     ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r;
     toast('PNG exported');
   });
@@ -1899,13 +1912,16 @@ export async function mountStudio(root: HTMLElement) {
     const maxFrames = 600; // safety cap
     const frames = Math.min(totalFrames, maxFrames);
     if (totalFrames > maxFrames && !confirm(`This will export ${totalFrames} frames. Cap to ${maxFrames} frames? Cancel to abort.`)) return;
-    exporting = true;
+    setExportingUi(true);
+    exportCancelRequested = false;
     const endExportRender = beginExportRender();
     const prev = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, playing: s.playing, time: s.currentTime };
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false; setState({ playing: false });
     toast(`Rendering ${frames} PNG frames...`);
     const entries: { name: string; data: Uint8Array }[] = [];
+    let cancelled = false;
     for (let i = 0; i < frames; i++) {
+      if (exportCancelRequested) { cancelled = true; break; }
       const t = start + (i / fps);
       setState({ currentTime: Math.min(end, t) });
       applyPose(figure, getState().currentTime);
@@ -1923,33 +1939,44 @@ export async function mountStudio(root: HTMLElement) {
         const buf = new Uint8Array(await blob.arrayBuffer());
         entries.push({ name, data: buf });
       }
-      if (i % 10 === 0) toast(`Rendering frames ${i + 1}/${frames}...`);
+      if (i % 10 === 0 || i === frames - 1) toast(`Rendering frames ${i + 1}/${frames}...`);
     }
-    toast('Packaging ZIP in background worker...');
-    const zip = await buildZipAsync(entries, (value, total) => {
-      if (value % 20 === 0 || value === total) toast(`Packaging ZIP ${value}/${total}...`);
-    });
-    const url = URL.createObjectURL(zip);
-    const a = document.createElement('a');
-    a.href = url; a.download = `${safeName(getState().projectTitle)}_sequence.zip`; a.click();
-    URL.revokeObjectURL(url);
+    if (!cancelled && exportCancelRequested) cancelled = true;
+    if (!cancelled && entries.length > 0) {
+      toast('Packaging ZIP in background worker...');
+      const zip = await buildZipAsync(entries, (value, total) => {
+        if (value % 20 === 0 || value === total) toast(`Packaging ZIP ${value}/${total}...`);
+      });
+      if (!exportCancelRequested) {
+        const url = URL.createObjectURL(zip);
+        const a = document.createElement('a');
+        a.href = url; a.download = `${safeName(getState().projectTitle)}_sequence.zip`; a.click();
+        URL.revokeObjectURL(url);
+        toast(`PNG sequence ZIP exported (${entries.length} frames)`);
+      } else {
+        cancelled = true;
+      }
+    } else {
+      cancelled = cancelled || exportCancelRequested || entries.length === 0;
+    }
     endExportRender();
-    exporting = false;
+    setExportingUi(false);
     ghostPrev.root.visible = prev.p; ghostNext.root.visible = prev.n; ring.visible = prev.r;
     setState({ currentTime: prev.time, playing: false });
-    toast(`PNG sequence ZIP exported (${entries.length} frames)`);
+    if (cancelled) toast('PNG sequence export cancelled', 'info');
   });
   topbar.querySelector('[data-action="export-glb"]')?.addEventListener('click', async () => {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible };
-    exporting = true;
+    setExportingUi(true);
     ghostPrev.root.visible = false; ghostNext.root.visible = false;
     try { await exportSceneGltf(ctx.scene, safeName(getState().projectTitle)); toast('GLB exported'); }
     catch (e) { toast((e as Error).message, 'error'); }
-    finally { exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; }
+    finally { setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; }
   });
   topbar.querySelector('[data-action="export-webm"]')?.addEventListener('click', async () => {
+    if (exporting) { toast('Export already in progress', 'error'); return; }
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
-    exporting = true;
+    setExportingUi(true);
     const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
     try {
@@ -1959,7 +1986,7 @@ export async function mountStudio(root: HTMLElement) {
       toast(`Video exported (${res.ext.toUpperCase()})`);
     }
     catch (e) { toast((e as Error).message, 'error'); }
-    finally { endExportRender(); exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
+    finally { endExportRender(); setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
   });
   topbar.querySelector<HTMLInputElement>('[data-import-glb]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
