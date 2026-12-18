@@ -58,11 +58,13 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   GridPoints: { ins: { nx:'float', ny:'float', nz:'float', spacing:'float' }, outs: { points:'any', value:'float' } },
   ScatterPoints: { ins: { count:'float', radius:'float', seed:'float' }, outs: { points:'any', value:'float' } },
   LinePoints: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
+  CirclePoints: { ins: { count:'float', radius:'float' }, outs: { points:'any', value:'float' } },
   MergePoints: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'float' } },
   DistributePointsOnPath: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
   TransformPoints: { ins: { points:'any', dx:'float', dy:'float', dz:'float', ry:'float', sx:'float', sy:'float', sz:'float' }, outs: { points:'any', value:'float' } },
   JitterPoints: { ins: { points:'any', amount:'float', seed:'float' }, outs: { points:'any', value:'float' } },
   RandomScalePoints: { ins: { points:'any', min:'float', max:'float', seed:'float' }, outs: { points:'any', value:'float' } },
+  RandomRotatePoints: { ins: { points:'any', amount:'float', seed:'float' }, outs: { points:'any', value:'float' } },
   InstanceOnPoints: { ins: { points:'any' }, outs: { value:'float' } },
 };
 function portType(nodeType:string, port:string, dir:'in'|'out'): PortType {
@@ -182,6 +184,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'GridPoints') { props.nx = 8; props.ny = 1; props.nz = 8; props.spacing = 1.5; }
     if (type === 'ScatterPoints') { props.count = 20; props.radius = 6; props.seed = 1; }
     if (type === 'LinePoints') { props.count = 10; props.ax=0; props.ay=0; props.az=0; props.bx=5; props.by=0; props.bz=0; }
+    if (type === 'CirclePoints') { props.count = 12; props.radius = 3; }
+    if (type === 'RandomRotatePoints') { props.amount = 6.283; props.seed = 1; }
     if (type === 'MergePoints') { }
     if (type === 'DistributePointsOnPath') { props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
     if (type === 'TransformPoints') { props.dx=0; props.dy=0; props.dz=0; props.ry=0; props.sx=1; props.sy=1; props.sz=1; }
@@ -283,12 +287,13 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       if (Number.isFinite(om)) p.outMin = om;
       if (Number.isFinite(ox)) p.outMax = ox;
     }
-    if (['ScatterInstances','DistributeOnPathInstances','GridInstances','GridPoints','ScatterPoints','DistributePointsOnPath','JitterPoints','InstanceOnPoints','TransformPoints','RandomScalePoints'].includes(n.type)) {
+    if (['ScatterInstances','DistributeOnPathInstances','GridInstances','GridPoints','ScatterPoints','DistributePointsOnPath','JitterPoints','InstanceOnPoints','TransformPoints','RandomScalePoints','RandomRotatePoints','CirclePoints','LinePoints'].includes(n.type)) {
       if (targetInput.value !== '') p.pathId = targetInput.value;
       if (countValInput.value !== '') {
         if (n.type === 'GridInstances' || n.type === 'GridPoints') p.nx = Number(countValInput.value);
         else if (n.type === 'JitterPoints') p.amount = Number(countValInput.value);
       if (n.type === 'RandomScalePoints') { if (constValInput.value!=='') p.min = Number(constValInput.value); if (bValInput.value!=='') p.max = Number(bValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
+      if (n.type === 'RandomRotatePoints') { if (countValInput.value!=='') p.amount = Number(countValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
         else p.count = Number(countValInput.value);
       }
       if (radiusValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.ny = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }

@@ -267,6 +267,12 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const pts:any[]=[]; for(let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); pts.push({ position:[ax+(bx-ax)*t, ay+(by-ay)*t, az+(bz-az)*t], rotation:[0,0,0], scale:[1,1,1] }); }
         out.points = pts; out.value = pts.length; break;
       }
+      case 'CirclePoints': {
+        const count=Math.max(3,Math.floor(Number(ins.count ?? p.count ?? 12)));
+        const radius=Number(ins.radius ?? p.radius ?? 3);
+        const pts:any[]=[]; for(let i=0;i<count;i++){ const a=(i/count)*Math.PI*2; pts.push({ position:[Math.cos(a)*radius, 0, Math.sin(a)*radius], rotation:[0,-a,0], scale:[1,1,1] }); }
+        out.points = pts; out.value = pts.length; break;
+      }
       case 'MergePoints': {
         const a = Array.isArray(ins.a) ? ins.a : (Array.isArray(ins.points) ? ins.points : []);
         const b = Array.isArray(ins.b) ? ins.b : [];
@@ -274,7 +280,15 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
       }
       case 'DistributePointsOnPath': {
         const pathId = String(p.pathId || ''); const count=Math.max(2,Math.floor(Number(ins.count ?? p.count ?? 20)));
-        const pts:any[]=[]; for(let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); const pt=ctx.samplePath?.(pathId, t); if(pt) pts.push({ position:pt, rotation:[0,0,0], scale:[1,1,1] }); }
+        const pts:any[]=[];
+        for(let i=0;i<count;i++){
+          const t=count<=1?0:i/(count-1);
+          const pt=ctx.samplePath?.(pathId, t);
+          const pt2=ctx.samplePath?.(pathId, Math.min(1, t+0.01));
+          let ry=0;
+          if (pt && pt2) ry = Math.atan2((pt2[0]-pt[0]), (pt2[2]-pt[2]));
+          if(pt) pts.push({ position:pt, rotation:[0,ry,0], scale:[1,1,1] });
+        }
         out.points = pts; out.value = pts.length; break;
       }
       case 'TransformPoints': {
@@ -297,6 +311,13 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const min=Number(ins.min ?? p.min ?? 0.7), max=Number(ins.max ?? p.max ?? 1.3), seed=Number(ins.seed ?? p.seed ?? 1);
         const rnd=(i:number)=>{ const x=Math.sin(i*33.13 + seed*11.7)*43758.5453; return x-Math.floor(x); };
         out.points = pts.map((pt:any,i:number)=>{ const s=min + (max-min)*rnd(i); return { position:pt.position||[0,0,0], rotation:pt.rotation||[0,0,0], scale:[(pt.scale?.[0]??1)*s,(pt.scale?.[1]??1)*s,(pt.scale?.[2]??1)*s] }; });
+        out.value = out.points.length; break;
+      }
+      case 'RandomRotatePoints': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const amt=Number(ins.amount ?? p.amount ?? Math.PI*2), seed=Number(ins.seed ?? p.seed ?? 1);
+        const rnd=(i:number)=>{ const x=Math.sin(i*91.7 + seed*13.3)*43758.5453; return x-Math.floor(x); };
+        out.points = pts.map((pt:any,i:number)=>({ position:pt.position||[0,0,0], rotation:[pt.rotation?.[0]??0,(pt.rotation?.[1]??0)+ (rnd(i)-0.5)*amt,pt.rotation?.[2]??0], scale:pt.scale||[1,1,1] }));
         out.value = out.points.length; break;
       }
       case 'InstanceOnPoints': {
