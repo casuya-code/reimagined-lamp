@@ -15,6 +15,9 @@ type EvalContext = {
   sampleTrack?: (target: string, property: string, time: number) => number | null;
   samplePath?: (pathId: string, t: number) => [number,number,number] | null;
   setCameraFov?: (v: number) => void;
+  scatterInstances?: (propId: string, count: number, radius: number, seed: number) => void;
+  gridInstances?: (propId: string, nx: number, ny: number, nz: number, spacing: number) => void;
+  distributeOnPath?: (propId: string, pathId: string, count: number) => void;
 };
 
 const _graphCache = new WeakMap<object, { frame: number; time: number }>();
@@ -206,6 +209,21 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const v = Number(ins.value ?? p.value ?? 1);
         ctx.setExposure?.(v);
         out.value = v; break;
+      }
+      case 'ScatterInstances': {
+        const propId = String(p.propId || '');
+        if (propId) ctx.scatterInstances?.(propId, Math.max(1, Math.floor(Number(ins.count ?? p.count ?? 20))), Number(ins.radius ?? p.radius ?? 6), Number(ins.seed ?? p.seed ?? 1));
+        out.value = 1; break;
+      }
+      case 'GridInstances': {
+        const propId = String(p.propId || '');
+        if (propId) ctx.gridInstances?.(propId, Math.max(1,Math.floor(Number(ins.nx ?? p.nx ?? 10))), Math.max(1,Math.floor(Number(ins.ny ?? p.ny ?? 1))), Math.max(1,Math.floor(Number(ins.nz ?? p.nz ?? 1))), Number(ins.spacing ?? p.spacing ?? 1.2));
+        out.value = 1; break;
+      }
+      case 'DistributeOnPathInstances': {
+        const propId = String(p.propId || ''); const pathId = String(p.pathId || '');
+        if (propId && pathId) ctx.distributeOnPath?.(propId, pathId, Math.max(2, Math.floor(Number(ins.count ?? p.count ?? 20))));
+        out.value = 1; break;
       }
       default:
         // Unknown node types are ignored (placeholder behavior in data model).

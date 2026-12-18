@@ -89,6 +89,7 @@ import {
   setAudio,
   setTerrainData,
   bakePoseKeyframe,
+  setPropInstances,
 } from '../../state/appStore';
 import { toast } from '../../components/toast';
 import { createProject, getProject, updateProject } from '../../api/projectsApi';
@@ -486,8 +487,10 @@ export async function mountStudio(root: HTMLElement) {
             (group.userData as any).animationActions = {};
             const clipNames = clips.map((c) => c.name || 'clip');
             (group.userData as any).animationClips = clipNames;
-            if (cur && !Array.isArray(cur.animationClips)) (cur as any).animationClips = clipNames;
-            if (cur) (cur as any).animationBones = (group.userData as any).animationBoneNames || (cur as any).animationBones || [];
+            if (cur) {
+              (cur as any).animationClips = clipNames;
+              (cur as any).animationBones = (group.userData as any).animationBoneNames || (cur as any).animationBones || [];
+            }
             const wanted = cur?.clipName;
             const pick = clips.find((c) => c.name === wanted) || clips[0];
             clips.forEach((clip) => {
@@ -1540,17 +1543,42 @@ export async function mountStudio(root: HTMLElement) {
       maps.forEach((t) => { t.repeat.set(sx, sy); t.offset.set(ox, oy); t.rotation = rot; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; });
       mat.needsUpdate = true;
     });
-    // Simple weather wetness response (Phase 6)
+    // Simple weather wetness response (Phase 6) - non-destructive, cached originals
     const wth = s.environment?.weather || 'clear';
-    if (wth === 'rain' || wth === 'snow') {
-      figure.root.traverse((obj: any) => {
+    const applyWetness = (root: THREE.Object3D, base?: {roughness?:number; metalness?:number; color?:THREE.Color}) => {
+      root.traverse((obj: any) => {
         if (!obj.isMesh || !obj.material) return;
-        const mat = obj.material as THREE.MeshStandardMaterial;
-        if (wth === 'rain') { mat.roughness = Math.min(1, (mat.roughness ?? 0.5) * 0.45); mat.metalness = Math.min(1, (mat.metalness ?? 0.1) + 0.05); mat.color.multiplyScalar(0.85); }
-        if (wth === 'snow') { mat.roughness = Math.min(1, (mat.roughness ?? 0.5) * 0.8); }
-        mat.needsUpdate = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (!mat || !('roughness' in mat)) continue;
+          if (!mat.userData) mat.userData = {};
+          // capture baseline only when clear so we don't cache weather-modified values
+          if (wth === 'clear' || mat.userData._origRoughness == null) mat.userData._origRoughness = base?.roughness ?? mat.roughness ?? 0.5;
+          if (wth === 'clear' || mat.userData._origMetalness == null) mat.userData._origMetalness = base?.metalness ?? mat.metalness ?? 0.1;
+          if (wth === 'clear' || mat.userData._origColor == null) { if (mat.color) mat.userData._origColor = (base?.color ?? mat.color).clone(); }
+          const baseR = base?.roughness ?? mat.userData._origRoughness;
+          const baseM = base?.metalness ?? mat.userData._origMetalness;
+          if (mat.userData._origColor && mat.color) mat.color.copy(base?.color ?? mat.userData._origColor);
+          if (wth === 'rain') {
+            mat.roughness = Math.min(1, baseR * 0.35);
+            mat.metalness = Math.min(1, baseM + 0.08);
+            if (mat.color) mat.color.multiplyScalar(0.82);
+          } else if (wth === 'snow') {
+            mat.roughness = Math.min(1, baseR * 0.75);
+            mat.metalness = baseM;
+            if (mat.color) mat.color.multiplyScalar(0.95);
+          } else {
+            mat.roughness = baseR;
+            mat.metalness = baseM;
+          }
+          mat.needsUpdate = true;
+        }
       });
-    }
+    };
+    const figBaseColor = new THREE.Color(s.figure?.color || '#b9bec8');
+    const fig: any = s.figure || {};
+    applyWetness(figure.root, { roughness: fig.roughness ?? 0.62, metalness: fig.metalness ?? 0.18, color: figBaseColor });
+    propObjects.forEach((obj) => applyWetness(obj));
     paintSystem.setBaseColor(s.figure.color);
     lighting.apply(s.lights);
     // Phase 6: time-of-day sun/sky and weather presets (minimal but visible).
@@ -2545,6 +2573,31 @@ export async function mountStudio(root: HTMLElement) {
           return [p.x,p.y,p.z];
         },
         setCameraFov: (v:number) => { ctx.camera.fov = v; ctx.camera.updateProjectionMatrix(); },
+        scatterInstances: (propId: string, count: number, radius: number, seed: number) => {
+          const key = `scatter:${propId}:${count}:${radius}:${seed}`;
+          if ((window as any).__ngGeomKey === key) return; (window as any).__ngGeomKey = key;
+          const rnd = (i:number) => { const x = Math.sin(i*12.9898 + seed*78.233) * 43758.5453; return x - Math.floor(x); };
+          const instances: any[] = [];
+          for (let i=0;i<count;i++) { const a=rnd(i)*Math.PI*2; const r=Math.sqrt(rnd(i+1000))*radius; instances.push({ id:`sg-${propId}-${i}`, position:[Math.cos(a)*r,0,Math.sin(a)*r], rotation:[0,rnd(i+2000)*Math.PI*2,0], scale:[1,1,1], visible:true }); }
+          setPropInstances(propId, instances, true);
+        },
+        gridInstances: (propId: string, nx: number, ny: number, nz: number, spacing: number) => {
+          const key = `grid:${propId}:${nx}:${ny}:${nz}:${spacing}`;
+          if ((window as any).__ngGeomKey === key) return; (window as any).__ngGeomKey = key;
+          const instances: any[] = [];
+          for (let x=0;x<nx;x++) for (let y=0;y<ny;y++) for (let z=0;z<nz;z++) instances.push({ id:`gg-${propId}-${x}-${y}-${z}`, position:[x*spacing,y*spacing,z*spacing], rotation:[0,0,0], scale:[1,1,1], visible:true });
+          setPropInstances(propId, instances, true);
+        },
+        distributeOnPath: (propId: string, pathId: string, count: number) => {
+          const key = `path:${propId}:${pathId}:${count}`;
+          if ((window as any).__ngGeomKey === key) return; (window as any).__ngGeomKey = key;
+          const path = (getState().paths || []).find((p:any)=>p.id===pathId);
+          if (!path || path.points.length < 2) return;
+          const curve = new THREE.CatmullRomCurve3(path.points.map((pt:any)=>new THREE.Vector3(pt[0],pt[1],pt[2])), !!path.closed, 'catmullrom', 0.5);
+          const instances: any[] = [];
+          for (let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); const p=curve.getPointAt(Math.max(0,Math.min(1,t))); instances.push({ id:`pg-${propId}-${i}`, position:[p.x,p.y,p.z], rotation:[0,0,0], scale:[1,1,1], visible:true }); }
+          setPropInstances(propId, instances, true);
+        },
       } as any);
     }
     applySceneConstraints();

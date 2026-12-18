@@ -1,4 +1,4 @@
-﻿import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
+﻿import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -205,6 +205,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-water-preset="calm">Calm</button>
         <button class="ghost small" data-water-preset="ocean">Ocean</button>
         <button class="ghost small" data-water-preset="storm">Storm</button>
+        <button class="ghost small" data-water-preset="river">River</button>
       </div>
       <div class="field"><label>Water color</label><input type="color" data-water-color /></div>
       <div class="axis-grid" style="margin-bottom:8px;">
@@ -258,10 +259,11 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-remap-reset>Reset</button>
       </div>
       <div class="muted small" data-model-bones style="margin-bottom:6px;max-height:60px;overflow:auto;"></div>
+      <div class="muted small" data-remap-status style="margin-bottom:6px;"></div>
       <div class="muted small" data-remap-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Assets / Agents (Phase 6)</div>
-      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-asset-add>Add Asset Record</button><button class="ghost small" data-add-agent>Add Agent (follow path)</button><button class="ghost small" data-spawn-agents>Spawn 5 Agents</button><button class="ghost small" data-scatter-random>Scatter Random</button><button class="ghost small" data-agent-refresh>Refresh Lists</button></div>
+      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-asset-add>Add Asset Record</button><button class="ghost small" data-add-agent>Add Agent (follow path)</button><button class="ghost small" data-spawn-agents>Spawn 5 Agents</button><button class="ghost small" data-scatter-random>Scatter Random</button><button class="ghost small" data-grid-instances>Grid Instances</button><button class="ghost small" data-path-instances>Distribute on Path</button><button class="ghost small" data-agent-refresh>Refresh Lists</button></div>
       <div data-assets-list style="margin-bottom:8px;"></div>
       <div data-agents-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
@@ -275,12 +277,21 @@ export function mountScenePanel(root: HTMLElement) {
       <div class="muted small" data-particle-count style="margin-bottom:8px;"></div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
         <label class="small">Emitter <select data-p-select style="max-width:160px;"></select></label>
-        <label class="small">Rate <input data-p-rate type="number" step="1" style="width:70px"/></label>
-        <label class="small">Life <input data-p-life type="number" step="0.1" style="width:70px"/></label>
-        <label class="small">Speed <input data-p-speed type="number" step="0.1" style="width:70px"/></label>
-        <label class="small">Size <input data-p-size type="number" step="0.01" style="width:70px"/></label>
+        <label class="small">Name <input data-p-name type="text" style="width:110px"/></label>
+        <label class="small">Rate <input data-p-rate type="number" step="1" style="width:64px"/></label>
+        <label class="small">Life <input data-p-life type="number" step="0.1" style="width:64px"/></label>
+        <label class="small">Speed <input data-p-speed type="number" step="0.1" style="width:64px"/></label>
+        <label class="small">Size <input data-p-size type="number" step="0.01" style="width:64px"/></label>
+        <label class="small">Burst <input data-p-burst type="number" step="1" style="width:64px"/></label>
+        <label class="small">Spread <input data-p-spread type="number" step="0.05" style="width:64px"/></label>
+        <label class="small">GravityY <input data-p-gy type="number" step="0.1" style="width:64px"/></label>
+        <label class="small">Drag <input data-p-drag type="number" step="0.01" style="width:64px"/></label>
+        <label class="small">Opacity <input data-p-opacity type="number" step="0.05" style="width:64px"/></label>
+        <label class="small">Color <input data-p-color type="color" style="width:48px"/></label>
         <button class="ghost small" data-p-apply>Apply</button>
+        <button class="ghost small danger-text" data-p-delete>Delete</button>
       </div>
+      <div data-particles-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Pose Library (local)</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -556,6 +567,7 @@ export function mountScenePanel(root: HTMLElement) {
       if (preset === 'calm') setWater({ enabled: true, level: 0, opacity: 0.72, roughness: 0.08, waveHeight: 0.03, waveSpeed: 0.35, envIntensity: 1.1, foam: 0.15 });
       if (preset === 'ocean') setWater({ enabled: true, level: 0, opacity: 0.82, roughness: 0.12, waveHeight: 0.12, waveSpeed: 0.9, envIntensity: 1.4, foam: 0.45 });
       if (preset === 'storm') setWater({ enabled: true, level: 0, opacity: 0.9, roughness: 0.22, waveHeight: 0.22, waveSpeed: 1.4, envIntensity: 0.9, foam: 0.8 });
+      if (preset === 'river') setWater({ enabled: true, level: 0.15, size: 80, opacity: 0.78, roughness: 0.1, waveHeight: 0.02, waveSpeed: 1.8, envIntensity: 1.0, foam: 0.25, color: '#2f6f8f', foamColor: '#d8f3ff' });
     });
   });
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
@@ -660,16 +672,36 @@ export function mountScenePanel(root: HTMLElement) {
     const sel = (panel.querySelector<HTMLSelectElement>('[data-p-select]')!)?.value;
     const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
     if (!p) return;
+    const name = (panel.querySelector<HTMLInputElement>('[data-p-name]')!)?.value;
     const rate = Number((panel.querySelector<HTMLInputElement>('[data-p-rate]')!)?.value);
     const life = Number((panel.querySelector<HTMLInputElement>('[data-p-life]')!)?.value);
     const speed = Number((panel.querySelector<HTMLInputElement>('[data-p-speed]')!)?.value);
     const size = Number((panel.querySelector<HTMLInputElement>('[data-p-size]')!)?.value);
+    const burst = Number((panel.querySelector<HTMLInputElement>('[data-p-burst]')!)?.value);
+    const spread = Number((panel.querySelector<HTMLInputElement>('[data-p-spread]')!)?.value);
+    const gy = Number((panel.querySelector<HTMLInputElement>('[data-p-gy]')!)?.value);
+    const drag = Number((panel.querySelector<HTMLInputElement>('[data-p-drag]')!)?.value);
+    const opacity = Number((panel.querySelector<HTMLInputElement>('[data-p-opacity]')!)?.value);
+    const color = (panel.querySelector<HTMLInputElement>('[data-p-color]')!)?.value;
     const patch:any = {};
+    if (name && name.trim()) patch.name = name.trim();
     if (Number.isFinite(rate) && rate>0) patch.rate = rate;
     if (Number.isFinite(life) && life>0) patch.lifetime = life;
     if (Number.isFinite(speed) && speed>0) patch.speed = speed;
     if (Number.isFinite(size) && size>0) patch.size = size;
+    if (Number.isFinite(burst) && burst>=0) patch.burst = burst;
+    if (Number.isFinite(spread) && spread>=0) patch.spread = spread;
+    if (Number.isFinite(gy)) patch.gravity = [p.gravity?.[0] ?? 0, gy, p.gravity?.[2] ?? 0];
+    if (Number.isFinite(drag) && drag>=0) patch.drag = drag;
+    if (Number.isFinite(opacity)) patch.opacity = Math.max(0, Math.min(1, opacity));
+    if (color) patch.color = color;
     updateParticleEmitter(p.id, patch);
+  });
+  panel.querySelector('[data-p-delete]')?.addEventListener('click', () => {
+    const list = (((getState() as any).particles)||[]) as any[];
+    const sel = (panel.querySelector<HTMLSelectElement>('[data-p-select]')!)?.value;
+    const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
+    if (p) removeParticleEmitter(p.id);
   });
 
   // Assets / Agents
@@ -699,6 +731,19 @@ export function mountScenePanel(root: HTMLElement) {
     const propId = s.selectedPropId || s.props[0]?.id;
     if (!propId) { alert('Select a prop first.'); return; }
     scatterPropRandom(propId, 20, 6, Math.floor(Math.random()*10000));
+  });
+  panel.querySelector('[data-grid-instances]')?.addEventListener('click', () => {
+    const s = getState();
+    const propId = s.selectedPropId || s.props[0]?.id;
+    if (!propId) { alert('Select a prop first.'); return; }
+    makePropInstancedGrid(propId, 8, 1, 8, 1.5);
+  });
+  panel.querySelector('[data-path-instances]')?.addEventListener('click', () => {
+    const s = getState();
+    const propId = s.selectedPropId || s.props[0]?.id;
+    const pathId = s.paths?.[0]?.id;
+    if (!propId || !pathId) { alert('Need a prop and a path first.'); return; }
+    distributePropAlongPath(propId, pathId, 20);
   });
   panel.querySelector('[data-agent-refresh]')?.addEventListener('click', () => { /* rerender on next update */ });
 
@@ -745,12 +790,14 @@ export function mountScenePanel(root: HTMLElement) {
     const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
     if (!p) return;
     window.dispatchEvent(new CustomEvent('studio:apply-animation-remap', { detail: { propId: p.id } }));
+    const st = panel.querySelector<HTMLElement>('[data-remap-status]'); if (st) st.textContent = 'Remap applied (reloads clip actions from original clips).';
   });
   panel.querySelector('[data-remap-reset]')?.addEventListener('click', () => {
     const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
     if (!p) return;
     updateProp(p.id, { animationRemap: {} });
     window.dispatchEvent(new CustomEvent('studio:apply-animation-remap', { detail: { propId: p.id } }));
+    const st = panel.querySelector<HTMLElement>('[data-remap-status]'); if (st) st.textContent = 'Remap reset and reapplied.';
   });
   panel.querySelector('[data-remap-auto]')?.addEventListener('click', () => {
     const p = getState().props.find((x:any)=>x.id===getState().selectedPropId) as any;
@@ -835,6 +882,22 @@ export function mountScenePanel(root: HTMLElement) {
       const cur = pSel.value;
       pSel.innerHTML = pList.map((p:any)=>`<option value="${p.id}">${p.name||p.preset||p.id.slice(0,6)}</option>`).join('') || '<option value="">(none)</option>';
       if (cur && pList.some((p:any)=>p.id===cur)) pSel.value = cur;
+    }
+    const selP = pList.find((p:any)=>p.id===pSel?.value) || pList[pList.length-1];
+    if (selP) {
+      const set = (sel:string, v:any) => { const el = panel.querySelector<HTMLInputElement>(sel); if (el && document.activeElement !== el) el.value = String(v ?? ''); };
+      set('[data-p-name]', selP.name || '');
+      set('[data-p-rate]', selP.rate); set('[data-p-life]', selP.lifetime); set('[data-p-speed]', selP.speed); set('[data-p-size]', selP.size);
+      set('[data-p-burst]', selP.burst ?? 0); set('[data-p-spread]', selP.spread ?? 0.5); set('[data-p-gy]', selP.gravity?.[1] ?? -4.5);
+      set('[data-p-drag]', selP.drag ?? 0); set('[data-p-opacity]', selP.opacity ?? 1);
+      const pc = panel.querySelector<HTMLInputElement>('[data-p-color]'); if (pc && document.activeElement !== pc) pc.value = selP.color || '#ffffff';
+    }
+    const pListEl = panel.querySelector<HTMLElement>('[data-particles-list]');
+    if (pListEl) {
+      pListEl.innerHTML = pList.map((p:any)=>`<div style="display:flex;gap:6px;align-items:center;margin:2px 0;"><label class="inline small" style="flex:1;"><input type="checkbox" data-p-enabled="${p.id}" ${p.enabled!==false?'checked':''}/> ${p.name||p.preset||p.id.slice(0,6)}</label><button class="ghost small" data-p-pick="${p.id}">Edit</button><button class="ghost small danger-text" data-p-del="${p.id}">x</button></div>`).join('') || '<div class="muted small">No emitters.</div>';
+      pListEl.querySelectorAll<HTMLInputElement>('[data-p-enabled]').forEach(cb=>cb.addEventListener('change', ()=>{ updateParticleEmitter(cb.dataset.pEnabled!, { enabled: cb.checked }); }));
+      pListEl.querySelectorAll<HTMLButtonElement>('[data-p-del]').forEach(btn=>btn.addEventListener('click', ()=>{ removeParticleEmitter(btn.dataset.pDel!); }));
+      pListEl.querySelectorAll<HTMLButtonElement>('[data-p-pick]').forEach(btn=>btn.addEventListener('click', ()=>{ const sel = panel.querySelector<HTMLSelectElement>('[data-p-select]'); if (sel) { sel.value = btn.dataset.pPick!; sel.dispatchEvent(new Event('change')); } }));
     }
     const t = getState().terrain;
     terrainEnabled.checked = !!t.enabled;

@@ -46,6 +46,9 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   SetMaterialRoughness: { ins: { value:'float' }, outs: { value:'float' } },
   SetMaterialMetalness: { ins: { value:'float' }, outs: { value:'float' } },
   SetExposure: { ins: { value:'float' }, outs: { value:'float' } },
+  ScatterInstances: { ins: { count:'float', radius:'float', seed:'float' }, outs: { value:'float' } },
+  GridInstances: { ins: { nx:'float', ny:'float', nz:'float', spacing:'float' }, outs: { value:'float' } },
+  DistributeOnPathInstances: { ins: { count:'float' }, outs: { value:'float' } },
 };
 function portType(nodeType:string, port:string, dir:'in'|'out'): PortType {
   const def = NODE_PORTS[nodeType] || { ins:{in:'any'}, outs:{out:'any'} };
@@ -67,6 +70,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-dup>Duplicate</button>
         <button class="ghost small" data-copy>Copy</button>
         <button class="ghost small" data-paste>Paste</button>
+        <button class="ghost small" data-template-geom>Geom Template</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
       </div>
@@ -90,7 +94,10 @@ export function mountNodeGraphPanel(root: HTMLElement) {
           <label class="small">Value / A<input data-const-val type="number" step="0.1" style="width:100%" /></label>
           <label class="small">B / Min / Freq<input data-b-val type="number" step="0.1" style="width:100%" /></label>
           <label class="small">Target / Path / Light<input data-target-val style="width:100%" /></label>
-          <label class="small">Property<input data-propname-val style="width:100%" /></label>
+          <label class="small">Property / Spacing<input data-propname-val style="width:100%" /></label>
+          <label class="small">Count / NX<input data-count-val type="number" step="1" style="width:100%" /></label>
+          <label class="small">Radius / NY<input data-radius-val type="number" step="0.1" style="width:100%" /></label>
+          <label class="small">Seed / NZ<input data-seed-val type="number" step="1" style="width:100%" /></label>
           <button class="ghost small" data-apply-props>Apply</button>
           <button class="ghost small danger-text" data-delete>Delete Node</button>
           <div class="muted small" style="margin-top:4px;">Edges (click to delete)</div>
@@ -116,6 +123,9 @@ export function mountNodeGraphPanel(root: HTMLElement) {
   const bValInput = panel.querySelector<HTMLInputElement>('[data-b-val]')!;
   const targetInput = panel.querySelector<HTMLInputElement>('[data-target-val]')!;
   const propNameInput = panel.querySelector<HTMLInputElement>('[data-propname-val]')!;
+  const countValInput = panel.querySelector<HTMLInputElement>('[data-count-val]')!;
+  const radiusValInput = panel.querySelector<HTMLInputElement>('[data-radius-val]')!;
+  const seedValInput = panel.querySelector<HTMLInputElement>('[data-seed-val]')!;
   const edgesList = panel.querySelector<HTMLElement>('[data-edges-list]')!;
   const minimap = panel.querySelector<HTMLCanvasElement>('[data-minimap]')!;
 
@@ -147,6 +157,9 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'PathSample') { props.pathId = (getState().paths?.[0]?.id || ''); props.t = 0; }
     if (type === 'Remap') { props.inMin = 0; props.inMax = 1; props.outMin = 0; props.outMax = 1; }
     if (type === 'Oscillator') { props.amplitude = 1; props.frequency = 1; props.phase = 0; }
+    if (type === 'ScatterInstances') { props.propId = getState().selectedPropId || ''; props.count = 20; props.radius = 6; props.seed = 1; }
+    if (type === 'GridInstances') { props.propId = getState().selectedPropId || ''; props.nx = 8; props.ny = 1; props.nz = 8; props.spacing = 1.5; }
+    if (type === 'DistributeOnPathInstances') { props.propId = getState().selectedPropId || ''; props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
     addGraphNode(type, props);
   };
   panel.querySelector('[data-add-selected]')?.addEventListener('click', () => addNodeOfType(typeSel.value || 'Constant'));
@@ -154,7 +167,9 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     const g = (getState() as any).graph;
     const n = g?.nodes?.find((x:any)=>x.id===selectedNodeId);
     if (!n) return;
-    addGraphNode(n.type, { ...(n.props||{}) });
+    const id = addGraphNode(n.type, { ...(n.props||{}) });
+    // place near original
+    updateGraphNode(id, { x: (n.x||0) + 40, y: (n.y||0) + 40 });
   });
   let clipboardNode: any = null;
   panel.querySelector('[data-copy]')?.addEventListener('click', () => {
@@ -164,7 +179,15 @@ export function mountNodeGraphPanel(root: HTMLElement) {
   });
   panel.querySelector('[data-paste]')?.addEventListener('click', () => {
     if (!clipboardNode) return;
-    addGraphNode(clipboardNode.type, { ...(clipboardNode.props||{}) });
+    const id = addGraphNode(clipboardNode.type, { ...(clipboardNode.props||{}) });
+    updateGraphNode(id, { x: (clipboardNode.x||0) + 40, y: (clipboardNode.y||0) + 40 });
+  });
+  panel.querySelector('[data-template-geom]')?.addEventListener('click', () => {
+    const propId = getState().selectedPropId || '';
+    const pathId = (getState().paths?.[0]?.id || '');
+    addGraphNode('ScatterInstances', { propId, count: 20, radius: 6, seed: 1 });
+    addGraphNode('DistributeOnPathInstances', { propId, pathId, count: 20 });
+    status.textContent = 'Geometry template nodes added (set prop/path IDs then Apply).';
   });
   panel.querySelector('[data-clear]')?.addEventListener('click', () => { selectedNodeId = null; pendingOut = null; clearGraph(); });
   panel.querySelector('[data-delete]')?.addEventListener('click', () => { if (selectedNodeId) { removeGraphNode(selectedNodeId); selectedNodeId = null; } });
@@ -193,17 +216,42 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     }
     if (propNameInput.value !== '') {
       if (n.type === 'SampleTrack') p.property = propNameInput.value;
+      if (n.type === 'GridInstances') p.spacing = Number(propNameInput.value);
+      if (n.type === 'Backdrop' && propNameInput.value.includes(',')) { const [w,h]=propNameInput.value.split(',').map(Number); if(Number.isFinite(w)) p.w=w; if(Number.isFinite(h)) p.h=h; }
     }
+    if (n.type === 'Comment' && targetInput.value !== '') p.text = targetInput.value;
+    if (n.type === 'Backdrop' && targetInput.value !== '') p.title = targetInput.value;
     // Remap outputs via property field as "outMin,outMax" convenience
     if (n.type === 'Remap' && propNameInput.value.includes(',')) {
       const [om, ox] = propNameInput.value.split(',').map(Number);
       if (Number.isFinite(om)) p.outMin = om;
       if (Number.isFinite(ox)) p.outMax = ox;
     }
-    updateGraphNode(selectedNodeId, { props: p });
+    if (n.type === 'ScatterInstances' || n.type === 'DistributeOnPathInstances' || n.type === 'GridInstances') {
+      if (targetInput.value !== '') p.pathId = targetInput.value;
+      if (countValInput.value !== '') { if (n.type === 'GridInstances') p.nx = Number(countValInput.value); else p.count = Number(countValInput.value); }
+      if (radiusValInput.value !== '') { if (n.type === 'GridInstances') p.ny = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }
+      if (seedValInput.value !== '') { if (n.type === 'GridInstances') p.nz = Number(seedValInput.value); else p.seed = Number(seedValInput.value); }
+      if (propIdInput.value) p.propId = propIdInput.value;
+    }
+    updateGraphNode(selectedNodeId, { props: p }, { history: true });
   });
 
   panel.addEventListener('pointerdown', () => { (window as any).__studioLastPanel = 'nodes'; });
+  minimap.addEventListener('click', (e) => {
+    const g:any = (getState() as any).graph; const nodes = (g?.nodes||[]) as any[]; if (!nodes.length) return;
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for (const n of nodes) { minX=Math.min(minX,n.x||0); minY=Math.min(minY,n.y||0); maxX=Math.max(maxX,(n.x||0)+140); maxY=Math.max(maxY,(n.y||0)+60); }
+    const pad=40; minX-=pad; minY-=pad; maxX+=pad; maxY+=pad;
+    const s = Math.min(minimap.width / Math.max(1,(maxX-minX)), minimap.height / Math.max(1,(maxY-minY)));
+    const r = minimap.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (minimap.width / r.width);
+    const my = (e.clientY - r.top) * (minimap.height / r.height);
+    const worldX = minX + mx / s; const worldY = minY + my / s;
+    view.x = canvas.clientWidth/2 - worldX * view.scale;
+    view.y = canvas.clientHeight/2 - worldY * view.scale;
+    applyView();
+  });
   canvas.addEventListener('pointerdown', (e) => {
     if ((e.target as HTMLElement).closest('[data-node-card],[data-zoom-in],[data-zoom-out],[data-zoom-fit],[data-in],[data-out]')) return;
     pan = { startX: e.clientX, startY: e.clientY, ox: view.x, oy: view.y };
@@ -256,7 +304,16 @@ export function mountNodeGraphPanel(root: HTMLElement) {
   }, { passive: false });
   panel.querySelector('[data-zoom-in]')?.addEventListener('click', () => { view.scale = Math.min(2.5, view.scale * 1.1); applyView(); });
   panel.querySelector('[data-zoom-out]')?.addEventListener('click', () => { view.scale = Math.max(0.3, view.scale * 0.9); applyView(); });
-  panel.querySelector('[data-zoom-fit]')?.addEventListener('click', () => { view = { x: 10, y: 10, scale: 1 }; applyView(); });
+  panel.querySelector('[data-zoom-fit]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph;
+    const nodes = (g?.nodes||[]) as any[];
+    if (!nodes.length) { view = { x: 10, y: 10, scale: 1 }; applyView(); return; }
+    let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+    for (const n of nodes) { minX=Math.min(minX,n.x||0); minY=Math.min(minY,n.y||0); maxX=Math.max(maxX,(n.x||0)+180); maxY=Math.max(maxY,(n.y||0)+100); }
+    const pad=40; const w = Math.max(1, canvas.clientWidth - 20); const h = Math.max(1, canvas.clientHeight - 20);
+    const s = Math.max(0.3, Math.min(1.5, Math.min(w/(maxX-minX+pad*2), h/(maxY-minY+pad*2))));
+    view.scale = s; view.x = 10 - (minX-pad)*s; view.y = 10 - (minY-pad)*s; applyView();
+  });
   minimap.addEventListener('pointerdown', (e) => {
     const mm = (minimap as any)._mm; if (!mm) return;
     const rect = minimap.getBoundingClientRect();
@@ -355,6 +412,9 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       const dx = Math.max(30, Math.abs(bx-ax)*0.5);
       path.setAttribute('d', `M ${ax} ${ay} C ${ax+dx} ${ay}, ${bx-dx} ${by}, ${bx} ${by}`);
       path.setAttribute('stroke', '#7c9cff'); path.setAttribute('fill','none'); path.setAttribute('stroke-width','2');
+      path.style.pointerEvents = 'stroke';
+      path.style.cursor = 'pointer';
+      path.addEventListener('click', (ev) => { ev.stopPropagation(); removeGraphEdge(e.id); status.textContent = 'Edge deleted'; });
       edgesSvg.appendChild(path);
     }
 
@@ -369,8 +429,11 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       const v = sel.type === 'Oscillator' ? sel.props?.frequency : (sel.type === 'Remap' ? sel.props?.inMax : (sel.props?.b ?? sel.props?.min ?? 0));
       bValInput.value = String(v ?? 0);
     }
-    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || '';
-    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : '');
+    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || '';
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : (sel?.type==='GridInstances' ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : '')));
+    if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? '');
+    if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? '');
+    if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? '');
     edgesList.innerHTML = '';
     for (const e of g.edges as any[]) {
       const row = document.createElement('div');

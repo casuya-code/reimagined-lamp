@@ -1158,7 +1158,8 @@ export function removeGraphEdge(id: string) {
   const graph = ((state as any).graph || { nodes: [], edges: [] });
   setState({ ...( { graph: { ...graph, edges: (graph.edges||[]).filter((e:any)=>e.id!==id) } } as any), dirty: true });
 }
-export function updateGraphNode(id: string, patch: any) {
+export function updateGraphNode(id: string, patch: any, opts: { history?: boolean } = {}) {
+  if (opts.history) pushHistory();
   const graph = ((state as any).graph || { nodes: [], edges: [] });
   setState({ ...( { graph: { ...graph, nodes: graph.nodes.map((n:any)=> n.id===id ? { ...n, ...patch, props: { ...(n.props||{}), ...(patch.props||{}) } } : n) } } as any), dirty: true });
 }
@@ -1397,6 +1398,12 @@ export function removePathPoint(pathId: string, index: number) {
   if (!p || p.points.length <= 2) return;
   pushHistory();
   setState({ paths: (state.paths || []).map((x) => x.id === pathId ? { ...x, points: x.points.filter((_,i)=>i!==index) as [number,number,number][] } : x), dirty: true });
+}
+
+export function setPropInstances(propId: string, instances: any[], instanced = true) {
+  const prop = state.props.find(p => p.id === propId);
+  if (!prop) return;
+  setState({ props: state.props.map(p => p.id === propId ? ({ ...p, instanced, instances } as any) : p), dirty: true });
 }
 
 export function makePropInstancedGrid(propId: string, nx = 10, ny = 1, nz = 1, spacing = 1.2) {

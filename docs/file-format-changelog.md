@@ -39,3 +39,8 @@
 - `SceneProp.animationRemap?: Record<string,string>`
 - `sceneData.assets?: AssetRecord[]` (default `[]`)
 - `sceneData.agents?: AgentInstance[]` (default `[]`)
+- `AgentInstance.pathOffset?: number` (default `0`)
+
+## Additive graph node types (data-compatible)
+- Graph node `type` is a string; unknown node types are preserved in data and ignored by evaluator.
+- Added node types used by current editor/evaluator: `ScatterInstances`, `GridInstances`, `DistributeOnPathInstances` (plus existing Phase 5 nodes).
