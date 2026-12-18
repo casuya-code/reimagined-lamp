@@ -345,14 +345,16 @@ export interface LipSyncCue {
   hold: number;
 }
 
-export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint';
+export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint' | 'maintain-offset-prop' | 'limit-joint-rotation';
 export interface SceneConstraint {
   id: string;
   type: SceneConstraintType;
   enabled: boolean;
   joint?: string;
   propId?: string;
-  offset?: [number, number, number];
+  offset?: [number, number, number]; // world/local offset
+  min?: [number, number, number]; // radians for limit-joint-rotation
+  max?: [number, number, number]; // radians for limit-joint-rotation
   influence: number;
 }
 

@@ -193,6 +193,8 @@ export function mountScenePanel(root: HTMLElement) {
       <div class="controls wrap" style="margin-bottom:8px;">
         <button class="ghost small" data-constraint-parent>Parent Prop → Joint</button>
         <button class="ghost small" data-constraint-aim>Aim Joint → Prop</button>
+        <button class="ghost small" data-constraint-offset>Maintain Offset</button>
+        <button class="ghost small" data-constraint-limit>Limit Joint Rot</button>
       </div>
       <div data-constraint-list style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;"></div>
       <hr class="sep" />
@@ -406,6 +408,17 @@ export function mountScenePanel(root: HTMLElement) {
     if (!s.selectedPropId || !s.selectedJoint) { alert('Select a joint and a target prop first.'); return; }
     addConstraint({ type: 'aim-joint-at-prop', enabled: true, propId: s.selectedPropId, joint: s.selectedJoint, influence: 1 });
   });
+  panel.querySelector('[data-constraint-offset]')?.addEventListener('click', () => {
+    const s = getState();
+    if (!s.selectedPropId || !s.selectedJoint) { alert('Select a prop and a joint first.'); return; }
+    addConstraint({ type: 'maintain-offset-prop', enabled: true, propId: s.selectedPropId, joint: s.selectedJoint, influence: 1 }); // offset captured at runtime
+  });
+  panel.querySelector('[data-constraint-limit]')?.addEventListener('click', () => {
+    const s = getState();
+    if (!s.selectedJoint) { alert('Select a joint first.'); return; }
+    const lim = (Math.PI / 4);
+    addConstraint({ type: 'limit-joint-rotation', enabled: true, joint: s.selectedJoint, min: [-lim, -lim, -lim], max: [lim, lim, lim], influence: 1 });
+  });
   const waterEnabled = panel.querySelector<HTMLInputElement>('[data-water-enabled]')!;
   const waterColor = panel.querySelector<HTMLInputElement>('[data-water-color]')!;
   const waterLevel = panel.querySelector<HTMLInputElement>('[data-water-level]')!;
@@ -611,7 +624,11 @@ export function mountScenePanel(root: HTMLElement) {
     constraints.forEach((c) => {
       const row = document.createElement('div');
       row.style.cssText = 'display:flex;gap:6px;align-items:center;';
-      const label = c.type === 'parent-prop-to-joint' ? `Parent prop → ${c.joint || '?'}` : `Aim ${c.joint || '?'} → prop`;
+      const label =
+        c.type === 'parent-prop-to-joint' ? `Parent prop → ${c.joint || '?'}` :
+        c.type === 'aim-joint-at-prop' ? `Aim ${c.joint || '?'} → prop` :
+        c.type === 'maintain-offset-prop' ? `Offset prop → ${c.joint || '?'}` :
+        `Limit ${c.joint || '?'} rot`;
       row.innerHTML = `<span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;">${label}</span><button class="ghost small" data-del>x</button>`;
       row.querySelector('[data-del]')?.addEventListener('click', () => removeConstraint(c.id));
       constraintList.appendChild(row);

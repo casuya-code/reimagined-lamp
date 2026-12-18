@@ -1393,19 +1393,31 @@ export async function mountStudio(root: HTMLElement) {
     }
   }
 
+  const constraintOffsetCache = new Map<string, [number, number, number]>();
   function applySceneConstraints() {
     const constraints = getState().constraints || [];
     if (!constraints.length) return;
     for (const c of constraints) {
       if (!c.enabled) continue;
-      if (c.type === 'parent-prop-to-joint' && c.propId && c.joint) {
+      if ((c.type === 'parent-prop-to-joint' || c.type === 'maintain-offset-prop') && c.propId && c.joint) {
         const obj = propObjects.get(c.propId);
         const pivot = figure.pivots[c.joint];
         if (!obj || !pivot) continue;
         const pos = new THREE.Vector3();
         pivot.getWorldPosition(pos);
-        const off = c.offset || [0, 0, 0];
-        obj.position.set(pos.x + off[0], pos.y + off[1], pos.z + off[2]);
+        let off = c.offset;
+        if (c.type === 'maintain-offset-prop') {
+          const cached = constraintOffsetCache.get(c.id);
+          if (cached) off = cached;
+          else {
+            const objPos = new THREE.Vector3();
+            obj.getWorldPosition(objPos);
+            off = [objPos.x - pos.x, objPos.y - pos.y, objPos.z - pos.z];
+            constraintOffsetCache.set(c.id, off);
+          }
+        }
+        const o = off || [0, 0, 0];
+        obj.position.set(pos.x + o[0], pos.y + o[1], pos.z + o[2]);
         obj.updateMatrixWorld(true);
       }
       if (c.type === 'aim-joint-at-prop' && c.propId && c.joint) {
@@ -1423,6 +1435,21 @@ export async function mountStudio(root: HTMLElement) {
         const influence = Math.max(0, Math.min(1, c.influence ?? 1));
         pivot.rotation.y = pivot.rotation.y + (yaw - pivot.rotation.y) * 0.15 * influence;
         pivot.rotation.x = pivot.rotation.x + (pitch - pivot.rotation.x) * 0.15 * influence;
+        pivot.updateMatrixWorld(true);
+      }
+      if (c.type === 'limit-joint-rotation' && c.joint) {
+        const pivot = figure.pivots[c.joint];
+        if (!pivot) continue;
+        const min = c.min || [-Math.PI, -Math.PI, -Math.PI];
+        const max = c.max || [Math.PI, Math.PI, Math.PI];
+        const influence = Math.max(0, Math.min(1, c.influence ?? 1));
+        const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+        const tx = clamp(pivot.rotation.x, min[0], max[0]);
+        const ty = clamp(pivot.rotation.y, min[1], max[1]);
+        const tz = clamp(pivot.rotation.z, min[2], max[2]);
+        pivot.rotation.x += (tx - pivot.rotation.x) * influence;
+        pivot.rotation.y += (ty - pivot.rotation.y) * influence;
+        pivot.rotation.z += (tz - pivot.rotation.z) * influence;
         pivot.updateMatrixWorld(true);
       }
     }
