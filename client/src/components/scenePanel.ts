@@ -273,11 +273,12 @@ export function mountScenePanel(root: HTMLElement) {
       </div>
       <div class="muted small" data-particle-count style="margin-bottom:8px;"></div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <label class="small">Emitter <select data-p-select style="max-width:160px;"></select></label>
         <label class="small">Rate <input data-p-rate type="number" step="1" style="width:70px"/></label>
         <label class="small">Life <input data-p-life type="number" step="0.1" style="width:70px"/></label>
         <label class="small">Speed <input data-p-speed type="number" step="0.1" style="width:70px"/></label>
         <label class="small">Size <input data-p-size type="number" step="0.01" style="width:70px"/></label>
-        <button class="ghost small" data-p-apply>Apply to Last</button>
+        <button class="ghost small" data-p-apply>Apply</button>
       </div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Pose Library (local)</div>
@@ -651,7 +652,8 @@ export function mountScenePanel(root: HTMLElement) {
   panel.querySelector('[data-particle-clear]')?.addEventListener('click', () => clearParticleEmitters());
   panel.querySelector('[data-p-apply]')?.addEventListener('click', () => {
     const list = (((getState() as any).particles)||[]) as any[];
-    const p = list[list.length-1];
+    const sel = (panel.querySelector<HTMLSelectElement>('[data-p-select]')!)?.value;
+    const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
     if (!p) return;
     const rate = Number((panel.querySelector<HTMLInputElement>('[data-p-rate]')!)?.value);
     const life = Number((panel.querySelector<HTMLInputElement>('[data-p-life]')!)?.value);
@@ -821,7 +823,14 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== wind) wind.value = String(st.environment?.wind ?? 0.2);
     if (document.activeElement !== windN) windN.value = String(st.environment?.wind ?? 0.2);
     const particleCount = panel.querySelector<HTMLElement>('[data-particle-count]');
-    if (particleCount) particleCount.textContent = `Emitters: ${(((getState() as any).particles)||[]).length}`;
+    const pList = (((getState() as any).particles)||[]) as any[];
+    if (particleCount) particleCount.textContent = `Emitters: ${pList.length}`;
+    const pSel = panel.querySelector<HTMLSelectElement>('[data-p-select]');
+    if (pSel && document.activeElement !== pSel) {
+      const cur = pSel.value;
+      pSel.innerHTML = pList.map((p:any)=>`<option value="${p.id}">${p.name||p.preset||p.id.slice(0,6)}</option>`).join('') || '<option value="">(none)</option>';
+      if (cur && pList.some((p:any)=>p.id===cur)) pSel.value = cur;
+    }
     const t = getState().terrain;
     terrainEnabled.checked = !!t.enabled;
     if (document.activeElement !== terrainWidth) terrainWidth.value = String(t.width);
