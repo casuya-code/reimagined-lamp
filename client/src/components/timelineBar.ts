@@ -159,6 +159,19 @@ export function mountTimelineBar(root: HTMLElement) {
   window.addEventListener('keydown', onKey);
 
   makePanelDraggable(panel, panel.querySelector<HTMLElement>('[data-handle]')!);
+  const more = panel.querySelector<HTMLDetailsElement>('.tl-more');
+  const onMoreClick = (e: MouseEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('summary')) return;
+    if (t.closest('button')) more!.open = false;
+  };
+  const onDocClick = (e: MouseEvent) => {
+    if (!more?.open) return;
+    const t = e.target as Node;
+    if (!more.contains(t)) more.open = false;
+  };
+  more?.addEventListener('click', onMoreClick);
+  document.addEventListener('click', onDocClick);
 
   function renderMarkers() {
     const s = getState();
@@ -229,6 +242,10 @@ export function mountTimelineBar(root: HTMLElement) {
     if (document.activeElement !== kfTimeInput) kfTimeInput.value = (currentKf?.time ?? s.currentTime).toFixed(2);
     renderMarkers();
   };
-  (update as any).dispose = () => window.removeEventListener('keydown', onKey);
+  (update as any).dispose = () => {
+    window.removeEventListener('keydown', onKey);
+    document.removeEventListener('click', onDocClick);
+    more?.removeEventListener('click', onMoreClick);
+  };
   return update;
 }
