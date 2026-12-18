@@ -34,6 +34,19 @@ export function mountScenePanel(root: HTMLElement) {
           <option value="2.39:1">2.39:1</option>
         </select>
       </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Export size</label>
+        <select data-export-preset>
+          <option value="viewport">Viewport</option>
+          <option value="720p">720p (HD)</option>
+          <option value="1080p">1080p (FHD)</option>
+          <option value="1440p">1440p (QHD)</option>
+          <option value="custom">Custom</option>
+        </select>
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>W × H</label><input type="number" min="64" max="4096" step="1" data-export-w /><input type="number" min="64" max="4096" step="1" data-export-h />
+      </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-limits /> Enforce joint limits</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grid /> Show grid</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-shadows /> Shadows</label>
@@ -288,6 +301,20 @@ export function mountScenePanel(root: HTMLElement) {
   safeFrames.addEventListener('change', () => updateSettings({ safeFramesEnabled: safeFrames.checked }));
   const renderAspect = panel.querySelector<HTMLSelectElement>('[data-render-aspect]')!;
   renderAspect.addEventListener('change', () => updateSettings({ renderAspect: renderAspect.value as any }));
+  const exportPreset = panel.querySelector<HTMLSelectElement>('[data-export-preset]')!;
+  const exportW = panel.querySelector<HTMLInputElement>('[data-export-w]')!;
+  const exportH = panel.querySelector<HTMLInputElement>('[data-export-h]')!;
+  function applyExportPreset(preset: string) {
+    const aspect = getState().settings.renderAspect || '16:9';
+    const ratio = aspect === '4:3' ? 4/3 : aspect === '1:1' ? 1 : aspect === '2.39:1' ? 2.39 : 16/9;
+    const h = preset === '720p' ? 720 : preset === '1080p' ? 1080 : preset === '1440p' ? 1440 : getState().settings.exportHeight || 1080;
+    const w = Math.round(h * (aspect === 'free' ? ((containerSize()?.w || 16) / (containerSize()?.h || 9)) : ratio));
+    updateSettings({ exportPreset: preset as any, exportWidth: preset === 'custom' ? (Number(exportW.value) || 1920) : w, exportHeight: preset === 'custom' ? (Number(exportH.value) || 1080) : h });
+  }
+  function containerSize() { const el = document.getElementById('scene'); return el ? { w: el.clientWidth || 1280, h: el.clientHeight || 720 } : null; }
+  exportPreset.addEventListener('change', () => applyExportPreset(exportPreset.value));
+  exportW.addEventListener('input', () => updateSettings({ exportPreset: 'custom', exportWidth: Math.max(64, Math.min(4096, Number(exportW.value) || 1920)) }));
+  exportH.addEventListener('input', () => updateSettings({ exportPreset: 'custom', exportHeight: Math.max(64, Math.min(4096, Number(exportH.value) || 1080)) }));
   const hdriEnabled = panel.querySelector<HTMLInputElement>('[data-hdri-enabled]')!;
   const hdriBg = panel.querySelector<HTMLInputElement>('[data-hdri-bg]')!;
   const hdriIntensity = panel.querySelector<HTMLInputElement>('[data-hdri-intensity]')!;
@@ -478,6 +505,9 @@ export function mountScenePanel(root: HTMLElement) {
     adaptiveQuality.checked = st.adaptiveQuality !== false;
     safeFrames.checked = !!st.safeFramesEnabled;
     if (document.activeElement !== renderAspect) renderAspect.value = st.renderAspect || '16:9';
+    if (document.activeElement !== exportPreset) exportPreset.value = st.exportPreset || 'viewport';
+    if (document.activeElement !== exportW) exportW.value = String(st.exportWidth ?? 1920);
+    if (document.activeElement !== exportH) exportH.value = String(st.exportHeight ?? 1080);
     limits.checked = st.enforceJointLimits;
     grid.checked = st.gridVisible;
     shadows.checked = st.shadowsEnabled;

@@ -1476,6 +1476,50 @@ export async function mountStudio(root: HTMLElement) {
     }
   };
 
+  function getExportSize() {
+    const s = getState().settings;
+    const preset = s.exportPreset || 'viewport';
+    if (preset === 'viewport') {
+      return { w: container.clientWidth || window.innerWidth, h: container.clientHeight || window.innerHeight, pixelRatio: ctx.renderer.getPixelRatio() };
+    }
+    const aspect = s.renderAspect || '16:9';
+    const ratio = aspect === '4:3' ? 4 / 3 : aspect === '1:1' ? 1 : aspect === '2.39:1' ? 2.39 : aspect === 'free' ? ((container.clientWidth || 16) / (container.clientHeight || 9)) : 16 / 9;
+    const h = Math.max(64, Math.min(4096, Math.floor(s.exportHeight || (preset === '720p' ? 720 : preset === '1440p' ? 1440 : 1080))));
+    const w = Math.max(64, Math.min(4096, Math.floor(s.exportWidth || Math.round(h * ratio))));
+    // if preset is fixed and aspect is fixed, trust height+ratio; custom uses explicit w/h
+    const finalW = preset === 'custom' ? w : Math.round(h * ratio);
+    const finalH = preset === 'custom' ? h : h;
+    return { w: finalW, h: finalH, pixelRatio: 1 };
+  }
+
+  function beginExportRender() {
+    const prev = {
+      w: container.clientWidth || window.innerWidth,
+      h: container.clientHeight || window.innerHeight,
+      pixelRatio: ctx.renderer.getPixelRatio(),
+      aspect: ctx.camera.aspect,
+    };
+    const size = getExportSize();
+    ctx.renderer.setPixelRatio(size.pixelRatio);
+    ctx.renderer.setSize(size.w, size.h, false);
+    composer?.setSize(size.w, size.h);
+    bloomPass?.setSize(size.w, size.h);
+    bokehPass?.setSize(size.w, size.h);
+    ctx.camera.aspect = size.w / size.h;
+    ctx.camera.updateProjectionMatrix();
+    return () => {
+      ctx.renderer.setPixelRatio(prev.pixelRatio);
+      ctx.renderer.setSize(prev.w, prev.h, false);
+      composer?.setSize(prev.w, prev.h);
+      bloomPass?.setSize(prev.w, prev.h);
+      bokehPass?.setSize(prev.w, prev.h);
+      ctx.camera.aspect = prev.aspect;
+      ctx.camera.updateProjectionMatrix();
+      applySettingsToScene();
+      renderFrame();
+    };
+  }
+
   const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
     environment.update(dt);
     water.update(getState().water, dt);
@@ -1618,10 +1662,12 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', () => {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
     exporting = true;
+    const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
     applyCameraFromState(true);
     renderFrame();
     exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
+    endExportRender();
     exporting = false;
     ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r;
     toast('PNG exported');
@@ -1636,6 +1682,7 @@ export async function mountStudio(root: HTMLElement) {
     const frames = Math.min(totalFrames, maxFrames);
     if (totalFrames > maxFrames && !confirm(`This will export ${totalFrames} frames. Cap to ${maxFrames} frames? Cancel to abort.`)) return;
     exporting = true;
+    const endExportRender = beginExportRender();
     const prev = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, playing: s.playing, time: s.currentTime };
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false; setState({ playing: false });
     toast(`Rendering ${frames} PNG frames...`);
@@ -1664,6 +1711,7 @@ export async function mountStudio(root: HTMLElement) {
     const a = document.createElement('a');
     a.href = url; a.download = `${safeName(getState().projectTitle)}_sequence.zip`; a.click();
     URL.revokeObjectURL(url);
+    endExportRender();
     exporting = false;
     ghostPrev.root.visible = prev.p; ghostNext.root.visible = prev.n; ring.visible = prev.r;
     setState({ currentTime: prev.time, playing: false });
@@ -1680,10 +1728,11 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="export-webm"]')?.addEventListener('click', async () => {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
     exporting = true;
+    const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
     try { toast('Recording WebM...'); const s = getState(); await recordCanvasWebm(ctx.renderer.domElement, Math.max(1000, s.duration * 1000), s.settings.fps || 30); toast('WebM exported'); }
     catch (e) { toast((e as Error).message, 'error'); }
-    finally { exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
+    finally { endExportRender(); exporting = false; ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
   });
   topbar.querySelector<HTMLInputElement>('[data-import-glb]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];

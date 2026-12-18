@@ -351,6 +351,8 @@ export interface AudioTrack {
   muted: boolean;
 }
 
+export type ExportPreset = 'viewport' | '720p' | '1080p' | '1440p' | 'custom';
+
 export interface SceneSettings {
   background: string;
   enforceJointLimits: boolean;
@@ -374,6 +376,9 @@ export interface SceneSettings {
   adaptiveQuality: boolean;
   safeFramesEnabled: boolean;
   renderAspect: RenderAspect;
+  exportPreset: ExportPreset;
+  exportWidth: number;
+  exportHeight: number;
   fps: number;
   quality: QualityPreset;
   fog: FogSettings;
@@ -506,6 +511,9 @@ export function defaultSettings(): SceneSettings {
     adaptiveQuality: true,
     safeFramesEnabled: false,
     renderAspect: '16:9',
+    exportPreset: 'viewport',
+    exportWidth: 1920,
+    exportHeight: 1080,
     fps: 30,
     quality: 'high',
     fog: { enabled: false, color: '#0b0d12', near: 8, far: 35, mode: 'linear', density: 0.02 },

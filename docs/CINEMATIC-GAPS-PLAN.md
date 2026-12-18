@@ -16,7 +16,7 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 Implemented in the web studio so far:
 - HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, DOF (`BokehPass`), and color grade/vignette/LUT (`ShaderPass`) with quality/perf gating.
 - Camera keyframes/target/FOV sampling with roll/shake, named shots with notes, camera timeline panel, editable graph keys with bezier handles.
-- Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export.
+- Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
 - Terrain heightmap mesh with raise/lower/smooth + grass/dirt/rock vertex painting, configurable W/D/resolution/height, flatten, and figure snapping to terrain.
 - Instanced foliage (grass/trees/rocks) with seeded placement over terrain, quality-scaled density, and per-instance color variation.
@@ -57,7 +57,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [x] **Shot system / sequencer:** shot markers/cuts with timing metadata (per-shot render settings still future).
 - [x] Editable curves/dopesheet: key edit and tangent handles for bezier (channel mute/lock still future).
 - [x] Audio: import audio track and scrub/play sync (waveform/export mux still future).
-- [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS (render-aspect guide implemented; output resolution presets still future).
+- [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS, with render-aspect guide and export resolution presets.
 - [ ] Video export upgrade: WebM robust path + optional MP4 via browser encoder when available; progress/cancel.
 - [ ] Render passes/output: beauty pass baseline, optional alpha/background override, filename/template.
 - [x] Story metadata: scene notes, shot notes, markers/subtitle cues.
@@ -89,7 +89,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 
 ### Phase 1 — Foundations (web-studio must-have)
 - [ ] Asset pipeline: blob/IndexedDB assets, GLB loader hardening (Draco/KTX2), size limits, dispose audit.
-- [x] Export reliability: PNG sequence frame-stepper, render-aspect guide, consistent render-state hiding (output resolution presets future).
+- [x] Export reliability: PNG sequence frame-stepper, render-aspect guide, resolution presets, consistent render-state hiding.
 - [x] Camera shots: named shots + camera keyframes + cut markers with roll/shake (single scene).
 - [ ] Quality tiers: pixel ratio/shadow/post-FX presets + FPS fallback.
 - [ ] UX/data safety: project schema versioning/migrations for new features.
