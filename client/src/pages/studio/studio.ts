@@ -1877,37 +1877,61 @@ export async function mountStudio(root: HTMLElement) {
     const agents = (((getState() as any).agents) || []) as any[];
     if (!agents.length) return;
     const paths = getState().paths || [];
+    const positions = new Map<string, THREE.Vector3>();
+    // first pass compute desired positions
     for (const a of agents) {
       if (a.enabled === false) continue;
       const obj = a.propId ? propObjects.get(a.propId) : null;
       if (!obj) continue;
+      let desired = obj.position.clone();
       if (a.behavior === 'path' && a.pathId) {
         const path = paths.find((p:any)=>p.id===a.pathId);
-        if (!path || path.points.length < 2) continue;
-        const curve = new THREE.CatmullRomCurve3(path.points.map((pt:any)=>new THREE.Vector3(pt[0],pt[1],pt[2])), !!path.closed, 'catmullrom', 0.5);
-        const speed = Number(a.speed ?? 1);
-        const offset = Number((a as any).pathOffset ?? 0);
-        const t = (((getState().currentTime * speed * 0.1) + offset) % 1 + 1) % 1;
-        const p = curve.getPointAt(Math.max(0, Math.min(1, t)));
-        obj.position.set(p.x,p.y,p.z);
-        obj.updateMatrixWorld(true);
+        if (path && path.points.length >= 2) {
+          const curve = new THREE.CatmullRomCurve3(path.points.map((pt:any)=>new THREE.Vector3(pt[0],pt[1],pt[2])), !!path.closed, 'catmullrom', 0.5);
+          const speed = Number(a.speed ?? 1);
+          const offset = Number((a as any).pathOffset ?? 0);
+          const t = (((getState().currentTime * speed * 0.1) + offset) % 1 + 1) % 1;
+          desired = curve.getPointAt(Math.max(0, Math.min(1, t)));
+        }
       } else if (a.behavior === 'wander') {
         const seed = Number(a.seed ?? 1);
         const speed = Number(a.speed ?? 1) * 0.3;
         const t = getState().currentTime * speed + seed * 0.01;
         const r = 1.5 + (seed % 10) * 0.15;
-        obj.position.set(Math.cos(t) * r, obj.position.y, Math.sin(t*1.2) * r);
+        desired.set(Math.cos(t) * r, obj.position.y, Math.sin(t*1.2) * r);
         obj.rotation.y = -t * 1.2 + Math.PI/2;
-        obj.updateMatrixWorld(true);
       } else if (a.behavior === 'orbit') {
         const seed = Number(a.seed ?? 1);
         const speed = Number(a.speed ?? 1) * 0.5;
         const t = getState().currentTime * speed + (Number(a.pathOffset ?? 0) * Math.PI * 2) + seed * 0.001;
         const r = 2 + (seed % 5) * 0.3;
-        obj.position.set(Math.cos(t) * r, obj.position.y, Math.sin(t) * r);
+        desired.set(Math.cos(t) * r, obj.position.y, Math.sin(t) * r);
         obj.rotation.y = -t + Math.PI/2;
-        obj.updateMatrixWorld(true);
-      } // idle: no-op
+      } else if (a.behavior === 'crowd') {
+        const seed = Number(a.seed ?? 1);
+        const speed = Number(a.speed ?? 1) * 0.25;
+        const t = getState().currentTime * speed + seed * 0.02;
+        desired.set(Math.cos(t + seed)*2.5, obj.position.y, Math.sin(t*0.9 + seed)*2.5);
+        obj.rotation.y = -t + Math.PI/2;
+      }
+      positions.set(a.id, desired);
+    }
+    // simple separation/avoidance
+    const ids = Array.from(positions.keys());
+    for (let i=0;i<ids.length;i++){
+      for (let j=i+1;j<ids.length;j++){
+        const A=positions.get(ids[i])!; const B=positions.get(ids[j])!;
+        const dx=A.x-B.x, dz=A.z-B.z; const d=Math.hypot(dx,dz);
+        if (d>0 && d < 0.8) { const push=(0.8-d)*0.25; const nx=dx/d, nz=dz/d; A.x+=nx*push; A.z+=nz*push; B.x-=nx*push; B.z-=nz*push; }
+      }
+    }
+    for (const a of agents) {
+      if (a.enabled === false) continue;
+      const obj = a.propId ? propObjects.get(a.propId) : null;
+      const p = positions.get(a.id);
+      if (!obj || !p) continue;
+      obj.position.copy(p);
+      obj.updateMatrixWorld(true);
     }
   }
 

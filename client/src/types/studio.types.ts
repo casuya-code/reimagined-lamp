@@ -529,7 +529,7 @@ export interface AgentInstance {
   id: string;
   name: string;
   propId?: string; // visual representation (prop/model)
-  behavior: 'idle' | 'path' | 'wander' | 'orbit';
+  behavior: 'idle' | 'path' | 'wander' | 'orbit' | 'crowd';
   pathId?: string;
   speed?: number;
   seed?: number;

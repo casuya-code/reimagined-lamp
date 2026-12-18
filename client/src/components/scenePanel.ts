@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom, duplicateProp } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -206,6 +206,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-water-preset="ocean">Ocean</button>
         <button class="ghost small" data-water-preset="storm">Storm</button>
         <button class="ghost small" data-water-preset="river">River</button>
+        <button class="ghost small" data-water-preset="shore">Shore</button>
       </div>
       <div class="field"><label>Water color</label><input type="color" data-water-color /></div>
       <div class="axis-grid" style="margin-bottom:8px;">
@@ -263,7 +264,7 @@ export function mountScenePanel(root: HTMLElement) {
       <div class="muted small" data-remap-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Assets / Agents (Phase 6)</div>
-      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-asset-add>Add Asset Record</button><button class="ghost small" data-add-agent>Add Agent (follow path)</button><button class="ghost small" data-spawn-agents>Spawn 5 Agents</button><button class="ghost small" data-scatter-random>Scatter Random</button><button class="ghost small" data-grid-instances>Grid Instances</button><button class="ghost small" data-path-instances>Distribute on Path</button><button class="ghost small" data-agent-refresh>Refresh Lists</button></div>
+      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-asset-add>Add Asset Record</button><button class="ghost small" data-asset-from-prop>Asset from Selected Prop</button><button class="ghost small" data-add-agent>Add Agent (follow path)</button><button class="ghost small" data-spawn-agents>Spawn 5 Agents</button><button class="ghost small" data-spawn-crowd>Spawn Crowd</button><button class="ghost small" data-scatter-random>Scatter Random</button><button class="ghost small" data-grid-instances>Grid Instances</button><button class="ghost small" data-path-instances>Distribute on Path</button><button class="ghost small" data-agent-refresh>Refresh Lists</button></div>
       <div data-assets-list style="margin-bottom:8px;"></div>
       <div data-agents-list style="margin-bottom:8px;"></div>
       <hr class="sep" />
@@ -599,6 +600,7 @@ export function mountScenePanel(root: HTMLElement) {
       if (preset === 'ocean') setWater({ enabled: true, level: 0, opacity: 0.82, roughness: 0.12, waveHeight: 0.12, waveSpeed: 0.9, envIntensity: 1.4, foam: 0.45 });
       if (preset === 'storm') setWater({ enabled: true, level: 0, opacity: 0.9, roughness: 0.22, waveHeight: 0.22, waveSpeed: 1.4, envIntensity: 0.9, foam: 0.8 });
       if (preset === 'river') setWater({ enabled: true, level: 0.15, size: 80, opacity: 0.78, roughness: 0.1, waveHeight: 0.02, waveSpeed: 1.8, envIntensity: 1.0, foam: 0.25, color: '#2f6f8f', foamColor: '#d8f3ff' });
+      if (preset === 'shore') setWater({ enabled: true, level: 0.05, size: 120, opacity: 0.72, roughness: 0.14, waveHeight: 0.06, waveSpeed: 0.9, envIntensity: 1.2, foam: 0.7, color: '#3f8fa8', foamColor: '#f2fbff' });
     });
   });
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
@@ -753,6 +755,11 @@ export function mountScenePanel(root: HTMLElement) {
     const license = prompt('License/source note (optional)', '') || undefined;
     addAssetRecord({ name, kind, url, license });
   });
+  panel.querySelector('[data-asset-from-prop]')?.addEventListener('click', () => {
+    const s:any = getState(); const p = s.props.find((x:any)=>x.id===s.selectedPropId);
+    if (!p) { alert('Select a prop first.'); return; }
+    addAssetRecord({ name: p.name || 'Prop Asset', kind: p.kind==='model' ? 'model' : 'other', source: p.kind==='model' ? 'glb' : 'scene', url: p.modelUrl, notes: `From scene prop ${p.id}` });
+  });
   panel.querySelector('[data-add-agent]')?.addEventListener('click', () => {
     const s = getState();
     const propId = s.selectedPropId || s.props[0]?.id;
@@ -766,6 +773,20 @@ export function mountScenePanel(root: HTMLElement) {
     const pathId = s.paths?.[0]?.id;
     if (!propId || !pathId) { alert('Need a prop and a path first.'); return; }
     for (let i=0;i<5;i++) addAgentInstance({ name: `Agent ${i+1}`, propId, pathId, behavior: 'path', speed: 0.8 + i*0.1, pathOffset: i/5, seed: i*1000, enabled: true });
+  });
+  panel.querySelector('[data-spawn-crowd]')?.addEventListener('click', () => {
+    const s = getState();
+    const src = s.props.find((p:any)=>p.id===s.selectedPropId) || s.props[0];
+    if (!src) { alert('Select a prop first.'); return; }
+    for (let i=0;i<8;i++) {
+      duplicateProp(src.id);
+      const id = getState().selectedPropId;
+      if (!id) continue;
+      const a = (i/8) * Math.PI*2;
+      const r = 2 + (i%3)*0.7;
+      updateProp(id, { name: `${src.name || 'Crowd'} ${i+1}`, color: (src as any).color, transform: { position: [Math.cos(a)*r, src.transform.position[1]||0, Math.sin(a)*r], rotation: [0, -a, 0], scale: [...src.transform.scale] as any } as any, clipName: (src as any).clipName, animationSpeed: (src as any).animationSpeed, animationRemap: (src as any).animationRemap } as any);
+      addAgentInstance({ name: `Crowd ${i+1}`, propId: id, behavior: 'crowd', speed: 0.6 + (i%4)*0.15, pathOffset: i/8, seed: i*917, enabled: true });
+    }
   });
   panel.querySelector('[data-scatter-random]')?.addEventListener('click', () => {
     const s = getState();
@@ -813,7 +834,7 @@ export function mountScenePanel(root: HTMLElement) {
     const props = (s.props || []) as any[];
     const paths = (s.paths || []) as any[];
     assetsList.innerHTML = '<div class="muted small">Assets: ' + assets.length + '</div>' + assets.map((a:any)=>'<div style="border:1px solid #2a3144;border-radius:6px;padding:6px;margin:4px 0;"><div style="display:flex;gap:6px;align-items:center;"><strong style="flex:1;">'+(a.name||'Asset')+'</strong><span class="muted small">'+(a.kind||'other')+'</span><button class="ghost small" data-asset-del="'+a.id+'">x</button></div><div class="row" style="gap:6px;margin-top:4px;"><input data-asset-name="'+a.id+'" value="'+String(a.name||'').replace(/"/g,'&quot;')+'" placeholder="Name" style="width:45%"/><input data-asset-license="'+a.id+'" value="'+String(a.license||'').replace(/"/g,'&quot;')+'" placeholder="License/source" style="width:55%"/></div><div class="muted small" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;">'+(a.url || a.notes || '')+'</div></div>').join('');
-    agentsList.innerHTML = '<div class="muted small">Agents: ' + agents.length + '</div>' + agents.map((a:any)=>'<div style="border:1px solid #2a3144;border-radius:6px;padding:6px;margin:4px 0;"><div style="display:flex;gap:6px;align-items:center;"><label class="inline small" style="flex:1;"><input type="checkbox" data-agent-enabled="'+a.id+'" '+(a.enabled!==false?'checked':'')+'/> '+(a.name||'Agent')+'</label><button class="ghost small" data-agent-del="'+a.id+'">x</button></div><div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap;"><label class="small">Speed <input data-agent-speed="'+a.id+'" type="number" step="0.1" value="'+Number(a.speed ?? 1)+'" style="width:60px"/></label><label class="small">Offset <input data-agent-offset="'+a.id+'" type="number" step="0.05" value="'+Number((a as any).pathOffset ?? 0)+'" style="width:60px"/></label><label class="small">Mode <select data-agent-behavior="'+a.id+'" style="max-width:90px;"><option value="idle" '+(a.behavior==='idle'?'selected':'')+'>idle</option><option value="path" '+(a.behavior==='path'?'selected':'')+'>path</option><option value="wander" '+(a.behavior==='wander'?'selected':'')+'>wander</option><option value="orbit" '+(a.behavior==='orbit'?'selected':'')+'>orbit</option></select></label><label class="small">Seed <input data-agent-seed="'+a.id+'" type="number" step="1" value="'+Number(a.seed ?? 0)+'" style="width:60px"/></label><label class="small">Path <select data-agent-path="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+paths.map((p:any)=>'<option value="'+p.id+'" '+(a.pathId===p.id?'selected':'')+'>'+(p.name||p.id.slice(0,6))+'</option>').join('')+'</select></label><label class="small">Prop <select data-agent-prop="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+props.map((p:any)=>'<option value="'+p.id+'" '+(a.propId===p.id?'selected':'')+'>'+(p.name||p.kind||p.id.slice(0,6))+'</option>').join('')+'</select></label></div></div>').join('');
+    agentsList.innerHTML = '<div class="muted small">Agents: ' + agents.length + '</div>' + agents.map((a:any)=>'<div style="border:1px solid #2a3144;border-radius:6px;padding:6px;margin:4px 0;"><div style="display:flex;gap:6px;align-items:center;"><label class="inline small" style="flex:1;"><input type="checkbox" data-agent-enabled="'+a.id+'" '+(a.enabled!==false?'checked':'')+'/> '+(a.name||'Agent')+'</label><button class="ghost small" data-agent-del="'+a.id+'">x</button></div><div class="row" style="gap:6px;margin-top:4px;flex-wrap:wrap;"><label class="small">Speed <input data-agent-speed="'+a.id+'" type="number" step="0.1" value="'+Number(a.speed ?? 1)+'" style="width:60px"/></label><label class="small">Offset <input data-agent-offset="'+a.id+'" type="number" step="0.05" value="'+Number((a as any).pathOffset ?? 0)+'" style="width:60px"/></label><label class="small">Mode <select data-agent-behavior="'+a.id+'" style="max-width:90px;"><option value="idle" '+(a.behavior==='idle'?'selected':'')+'>idle</option><option value="path" '+(a.behavior==='path'?'selected':'')+'>path</option><option value="wander" '+(a.behavior==='wander'?'selected':'')+'>wander</option><option value="orbit" '+(a.behavior==='orbit'?'selected':'')+'>orbit</option><option value="crowd" '+(a.behavior==='crowd'?'selected':'')+'>crowd</option></select></label><label class="small">Seed <input data-agent-seed="'+a.id+'" type="number" step="1" value="'+Number(a.seed ?? 0)+'" style="width:60px"/></label><label class="small">Path <select data-agent-path="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+paths.map((p:any)=>'<option value="'+p.id+'" '+(a.pathId===p.id?'selected':'')+'>'+(p.name||p.id.slice(0,6))+'</option>').join('')+'</select></label><label class="small">Prop <select data-agent-prop="'+a.id+'" style="max-width:140px;"><option value="">(none)</option>'+props.map((p:any)=>'<option value="'+p.id+'" '+(a.propId===p.id?'selected':'')+'>'+(p.name||p.kind||p.id.slice(0,6))+'</option>').join('')+'</select></label></div></div>').join('');
     assetsList.querySelectorAll<HTMLButtonElement>('[data-asset-del]').forEach(btn=>btn.addEventListener('click', ()=>{ removeAssetRecord(btn.dataset.assetDel!); }));
     assetsList.querySelectorAll<HTMLInputElement>('[data-asset-name]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAssetRecord(inp.dataset.assetName!, { name: inp.value }); }));
     assetsList.querySelectorAll<HTMLInputElement>('[data-asset-license]').forEach(inp=>inp.addEventListener('change', ()=>{ updateAssetRecord(inp.dataset.assetLicense!, { license: inp.value }); }));
