@@ -869,10 +869,11 @@ export async function mountStudio(root: HTMLElement) {
       if (t.closest('[data-action]') || t.closest('label.file-btn')) d.open = false;
     });
   });
-  document.addEventListener('click', (e) => {
+  const onDocumentClick = (e: MouseEvent) => {
     const t = e.target as Node;
     topbar.querySelectorAll<HTMLDetailsElement>('details.toolbar-more[open]').forEach((d) => { if (!d.contains(t)) d.open = false; });
-  });
+  };
+  document.addEventListener('click', onDocumentClick);
 
   // Compact info/help panel (reduces need for many labeled buttons)
   const helpPanel = document.createElement('div');
@@ -2040,6 +2041,7 @@ export async function mountStudio(root: HTMLElement) {
   }
 
   const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
+    if (exporting) return;
     environment.update(dt);
     water.update(getState().water, dt);
     monitorPerformance(dt);
@@ -2064,7 +2066,7 @@ export async function mountStudio(root: HTMLElement) {
     syncSkinnedFigure();
     syncMorphTargets();
     syncFigureTerrainPlacement();
-  }, renderFrame);
+  }, () => { if (!exporting) renderFrame(); });
 
   function getCameraSnapshot() {
     return {
@@ -2664,6 +2666,7 @@ export async function mountStudio(root: HTMLElement) {
     window.removeEventListener('studio:retarget-skin-pose', onRetargetPose);
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', onKey);
+    document.removeEventListener('click', onDocumentClick);
     window.clearInterval(draftTimer);
     window.clearInterval(serverAutosave);
     try { collabPanel.disconnect(); } catch {}
