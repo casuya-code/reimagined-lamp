@@ -26,10 +26,11 @@ Implemented in the web studio so far:
 - Shadow map size/bias controls, fog mode/density controls, render-aspect and title/action safe-frame guides, and expanded Scene panel controls for all new systems.
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
+- Lip-sync markers: timed viseme cues (intensity/hold) overlay morph targets during playback/scrub.
 - Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave controls.
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + constraints, authored facial rig/phoneme auto-retarget libraries, shoreline/foam simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -39,7 +40,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [ ] Real **IK/FK** system: IK solver (CCD/FABRIK), pole vectors, IK/FK blend, foot/hand locks, floor/contact constraints.
 - [ ] Constraint system: parent/aim/look-at/limit/maintain-offset constraints.
 - [x] **Morph targets / blendshapes**: imported GLB channels, facial presets, per-channel keyframes (visemes/correctives still future).
-- [x] Facial controls: jaw/eyes/lids/brows/mouth preset buttons (fuzzy name match; lip-sync markers still future).
+- [x] Facial controls: jaw/eyes/lids/brows/mouth preset buttons (fuzzy name match) + timed lip-sync viseme markers.
 - [ ] Retargeting workflow: bone map UI, axis/scale conversion, bind-pose calibration, animation clip retarget/bake.
 - [ ] Deformation quality: skinning fixes (weight normalization tools, mirror, smoothing), optional dual-quat skinning evaluation.
 - [ ] Secondary motion: spring bones (hair/accessories), simple cloth proxy (or baked import).

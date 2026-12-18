@@ -1,14 +1,17 @@
 import {
   addStoryMarker,
   addSubtitleCue,
+  addLipSyncCue,
   getState,
   removeStoryMarker,
   removeSubtitleCue,
+  removeLipSyncCue,
   setSceneNotes,
   setShotNotes,
   setState,
   updateStoryMarker,
   updateSubtitleCue,
+  updateLipSyncCue,
 } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
@@ -17,10 +20,12 @@ function gotoTime(time: number) {
   window.dispatchEvent(new CustomEvent('studio:goto-shot', { detail: { time } }));
 }
 
+const VISEMES = ['rest', 'aa', 'ee', 'ih', 'oh', 'ou', 'm', 'fv', 'l'] as const;
+
 export function mountStoryPanel(root: HTMLElement) {
   const panel = document.createElement('div');
   panel.className = 'panel story-panel';
-  panel.style.cssText = 'top:72px;left:990px;width:330px;max-height:calc(100vh - 260px);overflow:auto;display:none;';
+  panel.style.cssText = 'top:72px;left:990px;width:340px;max-height:calc(100vh - 260px);overflow:auto;display:none;';
   panel.innerHTML = `
     <header data-handle><span>Story / Notes</span><span class="panel-sub">Markers & cues</span></header>
     <div class="body">
@@ -41,7 +46,16 @@ export function mountStoryPanel(root: HTMLElement) {
       </div>
       <div class="field" style="margin-bottom:6px;"><label>Text</label><input type="text" data-cue-text placeholder="Line of dialogue" /></div>
       <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-cue-add>+ Cue</button></div>
-      <div data-cue-list style="display:flex;flex-direction:column;gap:4px;"></div>
+      <div data-cue-list style="display:flex;flex-direction:column;gap:4px;margin-bottom:10px;"></div>
+      <div class="muted small" style="margin-bottom:6px;">Lip-sync markers (morph visemes)</div>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Time / Viseme</label><input type="number" min="0" step="0.05" data-lip-time value="0" /><select data-lip-viseme>${VISEMES.map(v=>`<option value="${v}">${v}</option>`).join('')}</select>
+      </div>
+      <div class="axis-grid" style="margin-bottom:6px;">
+        <label>Intensity/Hold</label><input type="number" min="0" max="1" step="0.05" data-lip-intensity value="1" /><input type="number" min="0.05" max="2" step="0.05" data-lip-hold value="0.18" />
+      </div>
+      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-lip-add>+ Lip Marker</button><button class="ghost small" data-lip-now>Use current time</button></div>
+      <div data-lip-list style="display:flex;flex-direction:column;gap:4px;"></div>
     </div>`;
   root.appendChild(panel);
   makePanelDraggable(panel, panel.querySelector<HTMLElement>('[data-handle]')!);
@@ -56,6 +70,11 @@ export function mountStoryPanel(root: HTMLElement) {
   const cueEnd = panel.querySelector<HTMLInputElement>('[data-cue-end]')!;
   const cueText = panel.querySelector<HTMLInputElement>('[data-cue-text]')!;
   const cueList = panel.querySelector<HTMLElement>('[data-cue-list]')!;
+  const lipTime = panel.querySelector<HTMLInputElement>('[data-lip-time]')!;
+  const lipViseme = panel.querySelector<HTMLSelectElement>('[data-lip-viseme]')!;
+  const lipIntensity = panel.querySelector<HTMLInputElement>('[data-lip-intensity]')!;
+  const lipHold = panel.querySelector<HTMLInputElement>('[data-lip-hold]')!;
+  const lipList = panel.querySelector<HTMLElement>('[data-lip-list]')!;
 
   notes.addEventListener('input', () => setSceneNotes(notes.value));
   panel.querySelector('[data-marker-add]')?.addEventListener('click', () => {
@@ -73,10 +92,15 @@ export function mountStoryPanel(root: HTMLElement) {
     addSubtitleCue({ start, end, text });
     cueText.value = '';
   });
+  panel.querySelector('[data-lip-now]')?.addEventListener('click', () => { lipTime.value = String(getState().currentTime.toFixed(2)); });
+  panel.querySelector('[data-lip-add]')?.addEventListener('click', () => {
+    addLipSyncCue({ time: Math.max(0, Number(lipTime.value) || 0), viseme: lipViseme.value as any, intensity: Math.max(0, Math.min(1, Number(lipIntensity.value) || 1)), hold: Math.max(0.05, Number(lipHold.value) || 0.18) });
+  });
 
   let markerSig = '';
   let cueSig = '';
   let shotSig = '';
+  let lipSig = '';
   function render() {
     const s = getState();
     if (document.activeElement !== notes && notes.value !== s.story.sceneNotes) notes.value = s.story.sceneNotes;
@@ -125,6 +149,24 @@ export function mountStoryPanel(root: HTMLElement) {
         row.querySelector<HTMLInputElement>('[data-text]')?.addEventListener('change', (e) => updateSubtitleCue(c.id, { text: (e.target as HTMLInputElement).value }));
         row.querySelector('[data-del]')?.addEventListener('click', () => removeSubtitleCue(c.id));
         cueList.appendChild(row);
+      });
+    }
+
+    const nextLipSig = JSON.stringify(s.story.lipsync || []);
+    if (nextLipSig !== lipSig) {
+      lipSig = nextLipSig;
+      lipList.innerHTML = '';
+      const lips = s.story.lipsync || [];
+      if (!lips.length) lipList.innerHTML = '<div class="muted small">No lip-sync markers</div>';
+      lips.forEach((c) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:4px;align-items:center;';
+        row.innerHTML = `<button class="ghost small" data-go style="width:48px;">${c.time.toFixed(2)}s</button><span class="muted small" style="width:28px;">${c.viseme}</span><input type="number" min="0" max="1" step="0.05" data-int value="${c.intensity}" style="width:56px;" /><input type="number" min="0.05" max="2" step="0.05" data-hold value="${c.hold}" style="width:56px;" /><button class="ghost small danger-text" data-del>x</button>`;
+        row.querySelector('[data-go]')?.addEventListener('click', () => gotoTime(c.time));
+        row.querySelector<HTMLInputElement>('[data-int]')?.addEventListener('change', (e) => updateLipSyncCue(c.id, { intensity: Number((e.target as HTMLInputElement).value) }));
+        row.querySelector<HTMLInputElement>('[data-hold]')?.addEventListener('change', (e) => updateLipSyncCue(c.id, { hold: Number((e.target as HTMLInputElement).value) }));
+        row.querySelector('[data-del]')?.addEventListener('click', () => removeLipSyncCue(c.id));
+        lipList.appendChild(row);
       });
     }
   }

@@ -853,9 +853,43 @@ export async function mountStudio(root: HTMLElement) {
     collectMorphMeshes().forEach((mesh) => Object.keys((mesh as any).morphTargetDictionary || {}).forEach((name) => names.add(name)));
     return [...names];
   }
+  const VISEME_TERMS: Record<string, string[]> = {
+    rest: [],
+    aa: ['aa','ah','jawopen','mouthopen','viseme_aa'],
+    ee: ['ee','ih','smile','mouthsmile','viseme_e'],
+    ih: ['ih','ee','viseme_i'],
+    oh: ['oh','o','mouthfunnel','viseme_o'],
+    ou: ['ou','u','oh','mouthpucker','viseme_u'],
+    m: ['m','bmp','mouthclose','mouthpress','viseme_m'],
+    fv: ['fv','mouthrolllower','mouthfunnel','viseme_f'],
+    l: ['l','th','mouthstretch','viseme_l'],
+  };
+  function applyLipSyncOverlay(values: Record<string, number>, names: string[], time: number) {
+    const cues = (getState().story.lipsync || []).slice().sort((a,b)=>a.time-b.time);
+    if (!cues.length) return;
+    const cue = [...cues].reverse().find((c) => time >= c.time && time <= c.time + Math.max(0.05, c.hold || 0.15));
+    if (!cue) return;
+    const hold = Math.max(0.05, cue.hold || 0.15);
+    const t = (time - cue.time) / hold;
+    const env = t < 0.2 ? t / 0.2 : t > 0.8 ? (1 - t) / 0.2 : 1;
+    const intensity = Math.max(0, Math.min(1, (cue.intensity ?? 1) * Math.max(0, Math.min(1, env))));
+    const terms = VISEME_TERMS[cue.viseme] || [];
+    // dampen other mouth-ish targets slightly
+    for (const n of names) {
+      const lower = n.toLowerCase();
+      if (lower.includes('jaw') || lower.includes('mouth') || lower.includes('viseme')) values[n] = (values[n] || 0) * (1 - intensity * 0.7);
+    }
+    for (const term of terms) {
+      const match = names.find((n) => n.toLowerCase().includes(term));
+      if (match) values[match] = Math.max(values[match] || 0, intensity);
+    }
+  }
+
   function syncMorphTargets() {
     const s = getState();
     const values = sampleMorphAt(s.currentTime);
+    const allNames = listMorphTargets();
+    if (s.morph.enabled) applyLipSyncOverlay(values, allNames, s.currentTime);
     collectMorphMeshes().forEach((mesh) => {
       const dict = (mesh as any).morphTargetDictionary as Record<string, number> | undefined;
       const influences = (mesh as any).morphTargetInfluences as number[] | undefined;

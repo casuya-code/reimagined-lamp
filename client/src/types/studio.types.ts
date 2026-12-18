@@ -335,14 +335,23 @@ export interface SubtitleCue {
   text: string;
 }
 
+export interface LipSyncCue {
+  id: string;
+  time: number;
+  viseme: 'rest' | 'aa' | 'ee' | 'ih' | 'oh' | 'ou' | 'm' | 'fv' | 'l';
+  intensity: number;
+  hold: number;
+}
+
 export interface StoryData {
   sceneNotes: string;
   markers: StoryMarker[];
   cues: SubtitleCue[];
+  lipsync: LipSyncCue[];
 }
 
 export function defaultStory(): StoryData {
-  return { sceneNotes: '', markers: [], cues: [] };
+  return { sceneNotes: '', markers: [], cues: [], lipsync: [] };
 }
 
 export interface AudioTrack {

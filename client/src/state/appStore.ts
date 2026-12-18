@@ -1,4 +1,4 @@
-import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, MorphState } from '../types/studio.types';
+import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, LipSyncCue, MorphState } from '../types/studio.types';
 import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
 import { deleteDraftRecord, loadDraftRecord, saveDraftRecord } from '../utils/assetStore';
 import * as THREE from 'three';
@@ -958,6 +958,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       sceneNotes: String((data as any).story.sceneNotes || ''),
       markers: Array.isArray((data as any).story.markers) ? (data as any).story.markers : [],
       cues: Array.isArray((data as any).story.cues) ? (data as any).story.cues : [],
+      lipsync: Array.isArray((data as any).story.lipsync) ? (data as any).story.lipsync : [],
     } : defaultStory(),
     morph: (data as any).morph ? {
       enabled: (data as any).morph.enabled !== false,
@@ -1053,6 +1054,17 @@ export function updateSubtitleCue(id: string, patch: Partial<Omit<SubtitleCue, '
 }
 export function removeSubtitleCue(id: string) {
   setState({ story: { ...state.story, cues: state.story.cues.filter(c => c.id !== id) }, dirty: true });
+}
+
+export function addLipSyncCue(cue: Omit<LipSyncCue, 'id'>) {
+  setState({ story: { ...state.story, lipsync: [...(state.story.lipsync || []), { id: crypto.randomUUID(), ...cue }].sort((a,b)=>a.time-b.time) }, dirty: true });
+}
+export function updateLipSyncCue(id: string, patch: Partial<Omit<LipSyncCue, 'id'>>) {
+  const lipsync = (state.story.lipsync || []).map(c => c.id === id ? { ...c, ...patch } : c).sort((a,b)=>a.time-b.time);
+  setState({ story: { ...state.story, lipsync }, dirty: true });
+}
+export function removeLipSyncCue(id: string) {
+  setState({ story: { ...state.story, lipsync: (state.story.lipsync || []).filter(c => c.id !== id) }, dirty: true });
 }
 
 export function setAudio(audio: AppState['audio']) { pushHistory(); setState({ audio, dirty: true }); }
