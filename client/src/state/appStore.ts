@@ -58,6 +58,7 @@ function defaultState(): AppState {
     terrain: defaultTerrain(),
     foliage: [],
     water: defaultWater(),
+    constraints: [],
   };
 }
 
@@ -108,6 +109,7 @@ function snapshotState() {
     terrain: s.terrain,
     foliage: s.foliage,
     water: s.water,
+    constraints: s.constraints,
     skin: s.skin,
     plugins: s.plugins,
   });
@@ -893,6 +895,7 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     terrain: state.terrain,
     foliage: state.foliage,
     water: state.water,
+    constraints: state.constraints,
     settings: state.settings,
     selectedJoint: state.selectedJoint,
     props: state.props,
@@ -968,6 +971,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
     foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],
     water: (data as any).water ? { ...defaultWater(), ...(data as any).water } : defaultWater(),
+    constraints: Array.isArray((data as any).constraints) ? (data as any).constraints : [],
   });
   suspendHistory = false;
   history.past = [];
@@ -1073,6 +1077,18 @@ export function setTerrain(patch: Partial<AppState['terrain']>) { setState({ ter
 export function setTerrainData(terrain: AppState['terrain']) { setState({ terrain, dirty: true }); }
 export function setFoliage(foliage: AppState['foliage']) { setState({ foliage, dirty: true }); }
 export function setWater(patch: Partial<AppState['water']>) { setState({ water: { ...state.water, ...patch }, dirty: true }); }
+
+export function addConstraint(constraint: Omit<import('../types/studio.types').SceneConstraint, 'id'>) {
+  pushHistory();
+  setState({ constraints: [...(state.constraints || []), { id: crypto.randomUUID(), ...constraint }], dirty: true });
+}
+export function removeConstraint(id: string) {
+  pushHistory();
+  setState({ constraints: (state.constraints || []).filter((c) => c.id !== id), dirty: true });
+}
+export function updateConstraint(id: string, patch: Partial<import('../types/studio.types').SceneConstraint>) {
+  setState({ constraints: (state.constraints || []).map((c) => c.id === id ? { ...c, ...patch } : c), dirty: true });
+}
 export function addFoliageSystem(kind: 'grass'|'tree'|'rock', billboard = false) {
   pushHistory();
   const id = crypto.randomUUID();

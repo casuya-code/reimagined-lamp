@@ -1393,6 +1393,41 @@ export async function mountStudio(root: HTMLElement) {
     }
   }
 
+  function applySceneConstraints() {
+    const constraints = getState().constraints || [];
+    if (!constraints.length) return;
+    for (const c of constraints) {
+      if (!c.enabled) continue;
+      if (c.type === 'parent-prop-to-joint' && c.propId && c.joint) {
+        const obj = propObjects.get(c.propId);
+        const pivot = figure.pivots[c.joint];
+        if (!obj || !pivot) continue;
+        const pos = new THREE.Vector3();
+        pivot.getWorldPosition(pos);
+        const off = c.offset || [0, 0, 0];
+        obj.position.set(pos.x + off[0], pos.y + off[1], pos.z + off[2]);
+        obj.updateMatrixWorld(true);
+      }
+      if (c.type === 'aim-joint-at-prop' && c.propId && c.joint) {
+        const obj = propObjects.get(c.propId);
+        const pivot = figure.pivots[c.joint];
+        if (!obj || !pivot) continue;
+        const target = new THREE.Vector3();
+        obj.getWorldPosition(target);
+        const src = new THREE.Vector3();
+        pivot.getWorldPosition(src);
+        const dir = target.sub(src);
+        if (dir.lengthSq() < 0.0001) continue;
+        const yaw = Math.atan2(dir.x, dir.z);
+        const pitch = Math.atan2(-dir.y, Math.sqrt(dir.x * dir.x + dir.z * dir.z));
+        const influence = Math.max(0, Math.min(1, c.influence ?? 1));
+        pivot.rotation.y = pivot.rotation.y + (yaw - pivot.rotation.y) * 0.15 * influence;
+        pivot.rotation.x = pivot.rotation.x + (pitch - pivot.rotation.x) * 0.15 * influence;
+        pivot.updateMatrixWorld(true);
+      }
+    }
+  }
+
   function syncSkinnedFigure() {
     const s = getState();
     const useFigureSkin = !!s.skin.enabled && activeSkinSource === 'figure';
@@ -1495,6 +1530,7 @@ export async function mountStudio(root: HTMLElement) {
     syncFoliage();
     syncWater();
     syncPropLods();
+    applySceneConstraints();
     // collab presence/selection broadcast (throttled by change)
     const s = getState();
     const selKey = `${s.selectedJoint || ''}|${s.selectedPropId || ''}|${s.currentTime.toFixed(2)}`;
@@ -1651,6 +1687,7 @@ export async function mountStudio(root: HTMLElement) {
     applyCameraFromState(false);
     updateFoliageBillboards(foliageGroup, ctx.camera.position);
     syncPropLods();
+    applySceneConstraints();
     syncAudio(s);
     syncSelectionRing();
     syncSkinnedFigure();
@@ -1806,6 +1843,7 @@ export async function mountStudio(root: HTMLElement) {
       setState({ currentTime: Math.min(end, t) });
       applyPose(figure, getState().currentTime);
       applyPropPoses(propObjects, getState().currentTime);
+      applySceneConstraints();
       applyCameraFromState(true);
       syncMorphTargets();
       syncSkinnedFigure();
@@ -2097,6 +2135,7 @@ export async function mountStudio(root: HTMLElement) {
   syncFoliage();
   syncWater();
   syncPropLods();
+  applySceneConstraints();
   syncPanels();
   updateTimeline();
   updateInspector();

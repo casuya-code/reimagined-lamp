@@ -343,6 +343,17 @@ export interface LipSyncCue {
   hold: number;
 }
 
+export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint';
+export interface SceneConstraint {
+  id: string;
+  type: SceneConstraintType;
+  enabled: boolean;
+  joint?: string;
+  propId?: string;
+  offset?: [number, number, number];
+  influence: number;
+}
+
 export interface StoryData {
   sceneNotes: string;
   markers: StoryMarker[];
@@ -413,6 +424,7 @@ export interface SceneData {
   terrain?: TerrainSettings;
   foliage?: FoliageSystem[];
   water?: WaterSettings;
+  constraints?: SceneConstraint[];
   settings?: SceneSettings;
   selectedJoint?: string | null;
   props?: SceneProp[];
@@ -475,6 +487,7 @@ export interface AppState {
   terrain: TerrainSettings;
   foliage: FoliageSystem[];
   water: WaterSettings;
+  constraints: SceneConstraint[];
 }
 
 export interface ProjectSummary {

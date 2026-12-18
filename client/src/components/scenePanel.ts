@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -187,6 +187,13 @@ export function mountScenePanel(root: HTMLElement) {
         <label>Wave H / Speed</label><input type="number" min="0" max="1" step="0.01" data-water-wave-h /><input type="number" min="0" max="5" step="0.05" data-water-wave-speed />
         <label>Env reflect</label><input type="number" min="0" max="3" step="0.05" data-water-env /><span class="muted small">HDRI/reflections</span>
       </div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Constraints (lite)</div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-constraint-parent>Parent Prop → Joint</button>
+        <button class="ghost small" data-constraint-aim>Aim Joint → Prop</button>
+      </div>
+      <div data-constraint-list style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Camera / Shots / Audio</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -387,6 +394,17 @@ export function mountScenePanel(root: HTMLElement) {
     btn.addEventListener('click', () => addFoliageSystem((btn.dataset.foliageAdd as any) || 'grass', !!foliageBillboard?.checked));
   });
   panel.querySelector('[data-foliage-clear]')?.addEventListener('click', () => setFoliage([]));
+  const constraintList = panel.querySelector<HTMLElement>('[data-constraint-list]')!;
+  panel.querySelector('[data-constraint-parent]')?.addEventListener('click', () => {
+    const s = getState();
+    if (!s.selectedPropId || !s.selectedJoint) { alert('Select a prop and a joint first.'); return; }
+    addConstraint({ type: 'parent-prop-to-joint', enabled: true, propId: s.selectedPropId, joint: s.selectedJoint, offset: [0,0,0], influence: 1 });
+  });
+  panel.querySelector('[data-constraint-aim]')?.addEventListener('click', () => {
+    const s = getState();
+    if (!s.selectedPropId || !s.selectedJoint) { alert('Select a joint and a target prop first.'); return; }
+    addConstraint({ type: 'aim-joint-at-prop', enabled: true, propId: s.selectedPropId, joint: s.selectedJoint, influence: 1 });
+  });
   const waterEnabled = panel.querySelector<HTMLInputElement>('[data-water-enabled]')!;
   const waterColor = panel.querySelector<HTMLInputElement>('[data-water-color]')!;
   const waterLevel = panel.querySelector<HTMLInputElement>('[data-water-level]')!;
@@ -581,6 +599,16 @@ export function mountScenePanel(root: HTMLElement) {
       el.value = String((st.lights as any)[light][k]);
     });
     refreshShots();
+    const constraints = getState().constraints || [];
+    constraintList.innerHTML = constraints.length ? '' : '<div class="muted small">No constraints. Select a joint + prop, then add.</div>';
+    constraints.forEach((c) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;align-items:center;';
+      const label = c.type === 'parent-prop-to-joint' ? `Parent prop → ${c.joint || '?'}` : `Aim ${c.joint || '?'} → prop`;
+      row.innerHTML = `<span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;">${label}</span><button class="ghost small" data-del>x</button>`;
+      row.querySelector('[data-del]')?.addEventListener('click', () => removeConstraint(c.id));
+      constraintList.appendChild(row);
+    });
     const a = getState().audio;
     audioName.textContent = a ? `Audio: ${a.name}` : 'No audio loaded';
     audioMute.checked = !!a?.muted;
