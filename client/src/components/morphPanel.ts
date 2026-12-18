@@ -30,6 +30,7 @@ export function mountMorphPanel(root: HTMLElement, listTargets: () => string[]) 
         ${FACIAL_PRESETS.map((p, i) => `<button class="ghost small" data-preset="${i}">${p.label}</button>`).join('')}
       </div>
       <div class="muted small" style="margin-bottom:6px;">Viseme map (auto-retarget)</div>
+      <div class="controls wrap" style="margin-bottom:6px;"><button class="ghost small" data-viseme-automap>Auto-map visemes</button><button class="ghost small" data-viseme-clear>Clear map</button></div>
       <div data-viseme-map style="display:flex;flex-direction:column;gap:4px;margin-bottom:10px;"></div>
       <div class="muted small" style="margin-bottom:6px;">Channels (slider edits auto-key when enabled)</div>
       <div data-morph-list style="display:flex;flex-direction:column;gap:5px;"></div>
@@ -44,6 +45,24 @@ export function mountMorphPanel(root: HTMLElement, listTargets: () => string[]) 
   enabled.addEventListener('change', () => setMorphEnabled(enabled.checked));
   panel.querySelector('[data-morph-refresh]')?.addEventListener('click', render);
   panel.querySelector('[data-morph-clear]')?.addEventListener('click', () => clearMorphChannels());
+  panel.querySelector('[data-viseme-automap]')?.addEventListener('click', () => {
+    const names = listTargets();
+    const terms: Record<string,string[]> = {
+      rest: [], aa:['aa','ah','jawopen','mouthopen','viseme_aa'], ee:['ee','smile','mouthsmile','viseme_e'], ih:['ih','ee','viseme_i'],
+      oh:['oh','o','mouthfunnel','viseme_o'], ou:['ou','u','mouthpucker','viseme_u'], m:['m','bmp','mouthclose','mouthpress','viseme_m'],
+      fv:['fv','mouthrolllower','viseme_f'], l:['l','th','mouthstretch','viseme_l']
+    };
+    for (const [viseme, t] of Object.entries(terms)) {
+      const match = names.find((n) => t.some((term) => n.toLowerCase().includes(term)));
+      if (match) setVisemeMap(viseme, match);
+      else if (viseme === 'rest') setVisemeMap(viseme, '');
+    }
+    render();
+  });
+  panel.querySelector('[data-viseme-clear]')?.addEventListener('click', () => {
+    ['aa','ee','ih','oh','ou','m','fv','l','rest'].forEach((v) => setVisemeMap(v, ''));
+    render();
+  });
 
   panel.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
