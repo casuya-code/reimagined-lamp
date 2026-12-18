@@ -17,6 +17,11 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   Negate: { ins: { value:'float' }, outs: { value:'float' } },
   Clamp01: { ins: { value:'float' }, outs: { value:'float' } },
   MultiplyAdd: { ins: { value:'float', factor:'float', b:'float' }, outs: { value:'float' } },
+  Mix: { ins: { a:'float', b:'float', t:'float' }, outs: { value:'float' } },
+  Saw: { ins: { value:'float' }, outs: { value:'float' } },
+  AbsSine: { ins: { value:'float' }, outs: { value:'float' } },
+  Noise1D: { ins: { value:'float' }, outs: { value:'float' } },
+  EaseInOut: { ins: { value:'float' }, outs: { value:'float' } },
   Floor: { ins: { value:'float' }, outs: { value:'float' } },
   Ceil: { ins: { value:'float' }, outs: { value:'float' } },
   Min: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
@@ -59,7 +64,19 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   ScatterPoints: { ins: { count:'float', radius:'float', seed:'float' }, outs: { points:'any', value:'float' } },
   LinePoints: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
   CirclePoints: { ins: { count:'float', radius:'float' }, outs: { points:'any', value:'float' } },
+  CurveCirclePoints: { ins: { count:'float', radius:'float' }, outs: { points:'any', value:'float' } },
+  MeshCubePoints: { ins: { count:'float', size:'float' }, outs: { points:'any', value:'float' } },
   MergePoints: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'float' } },
+  AlignPointsToDirection: { ins: { points:'any', dx:'float', dy:'float', dz:'float' }, outs: { points:'any', value:'float' } },
+  ResamplePoints: { ins: { points:'any', step:'float' }, outs: { points:'any', value:'float' } },
+  SetPointAttribute: { ins: { points:'any', value:'float' }, outs: { points:'any', value:'float' } },
+  OffsetByAttribute: { ins: { points:'any', scale:'float' }, outs: { points:'any', value:'float' } },
+  Group: { ins: { value:'any' }, outs: { value:'any' } },
+  GroupInput: { ins: {}, outs: { value:'any', points:'any' } },
+  GroupOutput: { ins: { value:'any', points:'any' }, outs: { value:'any', points:'any' } },
+  BooleanUnion: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'any' } },
+  ExtrudeMesh: { ins: { points:'any', value:'float' }, outs: { points:'any', value:'any' } },
+  BevelMesh: { ins: { points:'any', value:'float' }, outs: { points:'any', value:'any' } },
   DistributePointsOnPath: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
   TransformPoints: { ins: { points:'any', dx:'float', dy:'float', dz:'float', ry:'float', sx:'float', sy:'float', sz:'float' }, outs: { points:'any', value:'float' } },
   JitterPoints: { ins: { points:'any', amount:'float', seed:'float' }, outs: { points:'any', value:'float' } },
@@ -89,6 +106,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-paste>Paste</button>
         <button class="ghost small" data-template-geom>Geom Template</button>
         <button class="ghost small" data-template-geoanim>Geo+Anim</button>
+        <button class="ghost small" data-template-attrgeo>Attr Geo</button>
         <button class="ghost small" data-layout>Auto Layout</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
@@ -186,6 +204,16 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'LinePoints') { props.count = 10; props.ax=0; props.ay=0; props.az=0; props.bx=5; props.by=0; props.bz=0; }
     if (type === 'CirclePoints') { props.count = 12; props.radius = 3; }
     if (type === 'RandomRotatePoints') { props.amount = 6.283; props.seed = 1; }
+    if (type === 'CurveCirclePoints') { props.count = 16; props.radius = 2; }
+    if (type === 'MeshCubePoints') { props.count = 4; props.size = 1; }
+    if (type === 'AlignPointsToDirection') { props.dx = 0; props.dy = 0; props.dz = 1; }
+    if (type === 'ResamplePoints') { props.step = 2; }
+    if (type === 'SetPointAttribute') { props.name = 'attr'; props.value = 1; }
+    if (type === 'OffsetByAttribute') { props.name = 'attr'; props.axis = 'y'; props.scale = 1; }
+    if (type === 'Saw') { props.period = 1; }
+    if (type === 'AbsSine' || type === 'Noise1D') { props.frequency = 1; props.seed = 1; }
+    if (type === 'PingPong') { props.length = 1; }
+    if (type === 'Mix') { props.t = 0.5; }
     if (type === 'MergePoints') { }
     if (type === 'DistributePointsOnPath') { props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
     if (type === 'TransformPoints') { props.dx=0; props.dy=0; props.dz=0; props.ry=0; props.sx=1; props.sy=1; props.sz=1; }
@@ -241,6 +269,19 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     addGraphEdge(tp,'points',out,'points');
     status.textContent = 'Geo+Anim template added (Time->Sin->TransformPoints.dy -> InstanceOnPoints). Set prop and Apply.';
   });
+  panel.querySelector('[data-template-attrgeo]')?.addEventListener('click', () => {
+    const propId = getState().selectedPropId || '';
+    const c = addGraphNode('CurveCirclePoints', { count: 24, radius: 4 });
+    const attr = addGraphNode('SetPointAttribute', { name: 'offset', value: 1 });
+    const off = addGraphNode('OffsetByAttribute', { name: 'offset', axis: 'y', scale: 0.5 });
+    const rr = addGraphNode('RandomRotatePoints', { amount: 1.2, seed: 2 });
+    const out = addGraphNode('InstanceOnPoints', { propId });
+    addGraphEdge(c,'points',attr,'points');
+    addGraphEdge(attr,'points',off,'points');
+    addGraphEdge(off,'points',rr,'points');
+    addGraphEdge(rr,'points',out,'points');
+    status.textContent = 'Attr Geo template added (CurveCircle->Attribute->Offset->Rotate->Instance). Set prop and Apply.';
+  });
   panel.querySelector('[data-layout]')?.addEventListener('click', () => {
     const g:any = (getState() as any).graph; if (!g?.nodes?.length) return;
     const cols = Math.max(1, Math.ceil(Math.sqrt(g.nodes.length)));
@@ -287,20 +328,30 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       if (Number.isFinite(om)) p.outMin = om;
       if (Number.isFinite(ox)) p.outMax = ox;
     }
-    if (['ScatterInstances','DistributeOnPathInstances','GridInstances','GridPoints','ScatterPoints','DistributePointsOnPath','JitterPoints','InstanceOnPoints','TransformPoints','RandomScalePoints','RandomRotatePoints','CirclePoints','LinePoints'].includes(n.type)) {
+    if (['ScatterInstances','DistributeOnPathInstances','GridInstances','GridPoints','ScatterPoints','DistributePointsOnPath','JitterPoints','InstanceOnPoints','TransformPoints','RandomScalePoints','RandomRotatePoints','CirclePoints','LinePoints','CurveCirclePoints','MeshCubePoints','ResamplePoints','AlignPointsToDirection','SetPointAttribute','OffsetByAttribute'].includes(n.type)) {
       if (targetInput.value !== '') p.pathId = targetInput.value;
       if (countValInput.value !== '') {
         if (n.type === 'GridInstances' || n.type === 'GridPoints') p.nx = Number(countValInput.value);
         else if (n.type === 'JitterPoints') p.amount = Number(countValInput.value);
-      if (n.type === 'RandomScalePoints') { if (constValInput.value!=='') p.min = Number(constValInput.value); if (bValInput.value!=='') p.max = Number(bValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
-      if (n.type === 'RandomRotatePoints') { if (countValInput.value!=='') p.amount = Number(countValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
+        else if (n.type === 'RandomRotatePoints') p.amount = Number(countValInput.value);
+        else if (n.type === 'ResamplePoints') p.step = Math.max(1, Math.floor(Number(countValInput.value)));
+        else if (n.type === 'MeshCubePoints') p.count = Math.max(2, Math.floor(Number(countValInput.value)));
         else p.count = Number(countValInput.value);
       }
-      if (radiusValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.ny = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }
+      if (radiusValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.ny = Number(radiusValInput.value); else if (n.type === 'MeshCubePoints') p.size = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }
       if (seedValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.nz = Number(seedValInput.value); else p.seed = Number(seedValInput.value); }
       if (propIdInput.value) p.propId = propIdInput.value;
       if (n.type === 'TransformPoints') { if (constValInput.value!=='') p.dx = Number(constValInput.value); if (bValInput.value!=='') p.dy = Number(bValInput.value); if (radiusValInput.value!=='') p.ry = Number(radiusValInput.value); if (seedValInput.value!=='') p.dz = Number(seedValInput.value); }
+      if (n.type === 'RandomScalePoints') { if (constValInput.value!=='') p.min = Number(constValInput.value); if (bValInput.value!=='') p.max = Number(bValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
+      if (n.type === 'AlignPointsToDirection') { if (constValInput.value!=='') p.dx = Number(constValInput.value); if (bValInput.value!=='') p.dy = Number(bValInput.value); if (seedValInput.value!=='') p.dz = Number(seedValInput.value); }
+      if (n.type === 'SetPointAttribute') { if (propNameInput.value!=='') p.name = propNameInput.value; if (constValInput.value!=='') p.value = Number(constValInput.value); }
+      if (n.type === 'OffsetByAttribute') { if (propNameInput.value!=='') p.name = propNameInput.value; if (targetInput.value!=='') p.axis = targetInput.value; if (constValInput.value!=='') p.scale = Number(constValInput.value); }
     }
+    if (n.type === 'Saw' && propNameInput.value!=='') p.period = Number(propNameInput.value);
+    if ((n.type === 'Noise1D' || n.type === 'AbsSine') && propNameInput.value!=='') p.frequency = Number(propNameInput.value);
+    if ((n.type === 'Noise1D') && seedValInput.value!=='') p.seed = Number(seedValInput.value);
+    if (n.type === 'PingPong' && propNameInput.value!=='') p.length = Number(propNameInput.value);
+    if (n.type === 'Mix' && constValInput.value!=='') p.t = Number(constValInput.value);
     updateGraphNode(selectedNodeId, { props: p }, { history: true });
   });
 
@@ -429,10 +480,10 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         : n.type==='Backdrop' ? String(n.props?.title || 'Frame')
         : !known ? 'Unknown node (preserved)' : '';
       const collapsed = !!n.props?.collapsed;
-      el.innerHTML = `<div data-drag-handle style="font-weight:600;margin-bottom:4px;cursor:move;display:flex;justify-content:space-between;gap:6px;"><span>${!known ? '⚠ ' : ''}${n.type}</span><button data-collapse style="background:none;border:none;color:#9fb2de;cursor:pointer;padding:0 2px;">${collapsed?'▸':'▾'}</button></div>
+      el.innerHTML = `<div data-drag-handle style="font-weight:600;margin-bottom:4px;cursor:move;display:flex;justify-content:space-between;gap:6px;"><span>${!known ? 'âš  ' : ''}${n.type}</span><button data-collapse style="background:none;border:none;color:#9fb2de;cursor:pointer;padding:0 2px;">${collapsed?'â–¸':'â–¾'}</button></div>
         ${collapsed ? '' : `<div style="display:flex;justify-content:space-between;gap:8px;">
-          <div>${ins.map(p=>`<div data-in="${p}" style="cursor:pointer;color:#9fb2de;">● ${p}</div>`).join('')}</div>
-          <div>${outs.map(p=>`<div data-out="${p}" style="cursor:pointer;color:#ffd166;text-align:right;">${p} ●</div>`).join('')}</div>
+          <div>${ins.map(p=>`<div data-in="${p}" style="cursor:pointer;color:#9fb2de;">â— ${p}</div>`).join('')}</div>
+          <div>${outs.map(p=>`<div data-out="${p}" style="cursor:pointer;color:#ffd166;text-align:right;">${p} â—</div>`).join('')}</div>
         </div>
         <div style="margin-top:4px;color:#8ea0c8;min-height:14px;white-space:pre-wrap;">${summary}</div>`}`;
       el.addEventListener('pointerdown', (ev) => {
@@ -497,23 +548,43 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       sel.type==='TransformPoints' ? 'Uses A=dx,B=dy,Value=dz, Property=ry,sx,sy,sz (manual via props)' :
       sel.type==='JitterPoints' ? 'Count/NX=amount, Seed/NZ' :
       sel.type==='RandomScalePoints' ? 'A=min, B=max, Seed/NZ' :
+      sel.type==='RandomRotatePoints' ? 'Count/NX=amount, Seed/NZ' :
+      sel.type==='CirclePoints' || sel.type==='CurveCirclePoints' ? 'Count/NX, Radius/NY' :
+      sel.type==='MeshCubePoints' ? 'Count/NX (per axis), Radius/NY=size' :
+      sel.type==='AlignPointsToDirection' ? 'A=dx, B=dy, Seed/NZ=dz' :
+      sel.type==='ResamplePoints' ? 'Count/NX=step' :
+      sel.type==='SetPointAttribute' ? 'Property=name, A=value' :
+      sel.type==='OffsetByAttribute' ? 'Property=name, Target/axis, A=scale' :
+      sel.type==='Saw' || sel.type==='PingPong' ? 'Property=period/length' :
+      sel.type==='Noise1D' || sel.type==='AbsSine' ? 'Property=frequency, Seed' :
+      sel.type==='Mix' ? 'A=t (mix amount)' :
       sel.type==='InstanceOnPoints' ? 'Uses Prop ID (points from input)' :
       sel.type==='Comment' ? 'Use Target for text' :
       sel.type==='Backdrop' ? 'Use Target=title, Property=w,h' : '';
     propsBox.textContent = sel ? `id: ${sel.id.slice(0,8)}\ntype: ${sel.type}${hint ? `\n${hint}` : ''}\n${JSON.stringify(sel.props||{})}` : '(none)';
     if (sel && document.activeElement !== propIdInput) propIdInput.value = sel.props?.propId || '';
     if (sel && document.activeElement !== constValInput) {
-      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : (sel.type === 'MultiplyAdd' ? sel.props?.a : (sel.type === 'TransformPoints' ? sel.props?.dx : sel.props?.value)));
+      let v: any = sel.props?.value;
+      if (sel.type === 'Oscillator') v = sel.props?.amplitude;
+      else if (sel.type === 'Remap') v = sel.props?.inMin;
+      else if (sel.type === 'MultiplyAdd') v = sel.props?.a;
+      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection') v = sel.props?.dx;
+      else if (sel.type === 'SetPointAttribute') v = sel.props?.value ?? 1;
+      else if (sel.type === 'OffsetByAttribute') v = sel.props?.scale ?? 1;
+      else if (sel.type === 'Mix') v = sel.props?.t ?? 0.5;
       constValInput.value = String(v ?? (sel.type === 'Constant' ? 1 : 0));
     }
     if (sel && document.activeElement !== bValInput) {
-      const v = sel.type === 'Oscillator' ? sel.props?.frequency : (sel.type === 'Remap' ? sel.props?.inMax : (sel.type === 'TransformPoints' ? sel.props?.dy : (sel.props?.b ?? sel.props?.min ?? 0)));
+      let v: any = sel.props?.b ?? sel.props?.min ?? 0;
+      if (sel.type === 'Oscillator') v = sel.props?.frequency;
+      else if (sel.type === 'Remap') v = sel.props?.inMax;
+      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection') v = sel.props?.dy;
       bValInput.value = String(v ?? 0);
     }
-    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || '';
-    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : ''))));
-    if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? '');
-    if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? sel.props?.ry ?? '');
+    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || sel.props?.axis || '';
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || sel.props?.name || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : (sel?.type==='Saw' ? String(sel.props?.period ?? 1) : (sel?.type==='Noise1D'||sel?.type==='AbsSine' ? String(sel.props?.frequency ?? 1) : (sel?.type==='PingPong' ? String(sel.props?.length ?? 1) : '')))))));
+    if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? sel.props?.step ?? (sel.type==='RandomRotatePoints' ? (sel.props?.amount ?? '') : ''));
+    if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? sel.props?.ry ?? sel.props?.size ?? '');
     if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? sel.props?.dz ?? '');
     edgesList.innerHTML = '';
     for (const e of g.edges as any[]) {
@@ -521,7 +592,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       row.style.cssText = 'display:flex;justify-content:space-between;gap:4px;margin:2px 0;';
       const a = (g.nodes||[]).find((n:any)=>n.id===e.fromNode);
       const b = (g.nodes||[]).find((n:any)=>n.id===e.toNode);
-      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;">${a?.type||'?'}→${b?.type||'?'}:${e.toPort}</span>`;
+      row.innerHTML = `<span style="overflow:hidden;text-overflow:ellipsis;">${a?.type||'?'}â†’${b?.type||'?'}:${e.toPort}</span>`;
       const del = document.createElement('button');
       del.className = 'ghost small danger-text'; del.textContent = 'x';
       del.addEventListener('click', () => removeGraphEdge(e.id));

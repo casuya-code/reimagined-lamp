@@ -1,4 +1,4 @@
-﻿import type { NodeGraph } from '../types/studio.types';
+import type { NodeGraph } from '../types/studio.types';
 
 type EvalContext = {
   time: number;
@@ -86,6 +86,12 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
       case 'Negate': out.value = -Number(ins.value ?? p.value ?? 0); break;
       case 'Clamp01': out.value = Math.max(0, Math.min(1, Number(ins.value ?? p.value ?? 0))); break;
       case 'MultiplyAdd': out.value = Number(ins.value ?? p.a ?? 0) * Number(ins.factor ?? p.factor ?? 1) + Number(ins.b ?? p.b ?? 0); break;
+      case 'Mix': { const a=Number(ins.a ?? p.a ?? 0), b=Number(ins.b ?? p.b ?? 1), t=Number(ins.t ?? p.t ?? 0.5); out.value = a + (b-a)*t; break; }
+      case 'Saw': { const t=Number(ins.value ?? p.value ?? ctx.time); const period=Math.max(0.0001, Number(p.period ?? 1)); const x=t/period; out.value = x - Math.floor(x); break; }
+      case 'AbsSine': { out.value = Math.abs(Math.sin(Number(ins.value ?? p.value ?? ctx.time) * Number(p.frequency ?? 1))); break; }
+      case 'PingPong': { const t=Number(ins.value ?? p.value ?? ctx.time); const len=Math.max(0.0001, Number(p.length ?? 1)); const m=(t/len)%2; out.value = m<=1?m:2-m; break; }
+      case 'Noise1D': { const t=Number(ins.value ?? p.value ?? ctx.time); const seed=Number(p.seed ?? 1); const x=Math.sin(t*12.9898 + seed*78.233)*43758.5453; out.value = (x-Math.floor(x))*2-1; break; }
+      case 'EaseInOut': { const t=Math.max(0,Math.min(1,Number(ins.value ?? p.value ?? 0))); out.value = t*t*(3-2*t); break; }
       case 'Min': out.value = Math.min(Number(ins.a ?? p.a ?? 0), Number(ins.b ?? p.b ?? 0)); break;
       case 'Max': out.value = Math.max(Number(ins.a ?? p.a ?? 0), Number(ins.b ?? p.b ?? 0)); break;
       case 'Remap': {
@@ -278,6 +284,49 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const b = Array.isArray(ins.b) ? ins.b : [];
         out.points = [...a, ...b]; out.value = out.points.length; break;
       }
+      case 'MeshCubePoints': {
+        const n = Math.max(2, Math.floor(Number(ins.count ?? p.count ?? 4))); const s = Number(ins.size ?? p.size ?? 1);
+        const pts:any[]=[]; for(let x=0;x<n;x++) for(let y=0;y<n;y++) for(let z=0;z<n;z++) pts.push({ position:[(x/(n-1)-0.5)*s,(y/(n-1)-0.5)*s,(z/(n-1)-0.5)*s], rotation:[0,0,0], scale:[1,1,1] });
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'CurveCirclePoints': {
+        const count=Math.max(3,Math.floor(Number(ins.count ?? p.count ?? 16))); const radius=Number(ins.radius ?? p.radius ?? 2);
+        const pts:any[]=[]; for(let i=0;i<count;i++){ const a=(i/count)*Math.PI*2; pts.push({ position:[Math.cos(a)*radius,0,Math.sin(a)*radius], rotation:[0,-a,0], scale:[1,1,1] }); }
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'ResamplePoints': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const step = Math.max(1, Math.floor(Number(ins.step ?? p.step ?? 1)));
+        out.points = pts.filter((_:any,i:number)=>i%step===0);
+        out.value = out.points.length; break;
+      }
+      case 'SetPointAttribute': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const name = String(p.name || 'attr');
+        const value = Number(ins.value ?? p.value ?? 0);
+        out.points = pts.map((pt:any)=> ({ ...pt, attrs: { ...(pt.attrs||{}), [name]: value } }));
+        out.value = out.points.length; break;
+      }
+      case 'OffsetByAttribute': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const name = String(p.name || 'attr');
+        const axis = String(p.axis || 'y');
+        const scale = Number(ins.scale ?? p.scale ?? 1);
+        out.points = pts.map((pt:any)=>{ const v=Number(pt?.attrs?.[name] ?? 0)*scale; const pos=[...(pt.position||[0,0,0])]; const idx=axis==='x'?0:axis==='z'?2:1; pos[idx]=Number(pos[idx])+v; return { ...pt, position:pos }; });
+        out.value = out.points.length; break;
+      }
+      case 'Group':
+      case 'GroupInput':
+      case 'GroupOutput':
+      case 'BooleanUnion':
+      case 'ExtrudeMesh':
+      case 'BevelMesh': {
+        // Structural/mesh-op placeholders: preserve pass-through data for compatibility.
+        out.points = Array.isArray(ins.points) ? ins.points : (Array.isArray(ins.a) ? ins.a : []);
+        out.value = ins.value ?? 0;
+        out.a = ins.a; out.b = ins.b;
+        break;
+      }
       case 'DistributePointsOnPath': {
         const pathId = String(p.pathId || ''); const count=Math.max(2,Math.floor(Number(ins.count ?? p.count ?? 20)));
         const pts:any[]=[];
@@ -318,6 +367,14 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const amt=Number(ins.amount ?? p.amount ?? Math.PI*2), seed=Number(ins.seed ?? p.seed ?? 1);
         const rnd=(i:number)=>{ const x=Math.sin(i*91.7 + seed*13.3)*43758.5453; return x-Math.floor(x); };
         out.points = pts.map((pt:any,i:number)=>({ position:pt.position||[0,0,0], rotation:[pt.rotation?.[0]??0,(pt.rotation?.[1]??0)+ (rnd(i)-0.5)*amt,pt.rotation?.[2]??0], scale:pt.scale||[1,1,1] }));
+        out.value = out.points.length; break;
+      }
+      case 'AlignPointsToDirection': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const dx=Number(ins.dx ?? p.dx ?? 0), dy=Number(ins.dy ?? p.dy ?? 0), dz=Number(ins.dz ?? p.dz ?? 1);
+        const ry=Math.atan2(dx, dz);
+        const rx=Math.atan2(-dy, Math.hypot(dx,dz));
+        out.points = pts.map((pt:any)=>({ position:pt.position||[0,0,0], rotation:[rx,ry,pt.rotation?.[2]??0], scale:pt.scale||[1,1,1] }));
         out.value = out.points.length; break;
       }
       case 'InstanceOnPoints': {
