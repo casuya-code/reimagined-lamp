@@ -41,7 +41,7 @@ import { mountMorphPanel } from '../../components/morphPanel';
 import { requireSessionOrRedirect } from '../../utils/authGuard';
 import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
-import { exportCanvasPng, exportSceneGltf, recordCanvasVideo } from '../../utils/exporters';
+import { exportCanvasPng, exportSceneGltf, recordCanvasVideo, exportFrameAccurateMp4 } from '../../utils/exporters';
 import { buildZipAsync } from '../../utils/zip';
 import { ASSET_LIMITS, checkAssetSize } from '../../utils/assetLimits';
 import { inlineAssetValue, putAssetFile, resolveAssetUrl } from '../../utils/assetStore';
@@ -842,6 +842,7 @@ export async function mountStudio(root: HTMLElement) {
         <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
         <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
         <button class="ghost small" data-action="export-webm" title="Export video (MP4 when supported, else WebM)">Video</button>
+        <button class="ghost small" data-action="export-mp4" title="Frame-accurate MP4 export (WebCodecs)">MP4</button>
         <button class="ghost small danger-text" data-action="export-cancel" title="Cancel active export" style="display:none;">Cancel Export</button>
         <label class="btn ghost small file-btn" title="Import GLB as prop">Import<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
         <label class="btn ghost small file-btn" title="Import audio track">Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
@@ -2234,6 +2235,55 @@ export async function mountStudio(root: HTMLElement) {
     }
     catch (e) { toast((e as Error).message, 'error'); }
     finally { endExportRender(); setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
+  });
+  topbar.querySelector('[data-action="export-mp4"]')?.addEventListener('click', async () => {
+    if (exporting) { toast('Export already in progress', 'error'); return; }
+    const s = getState();
+    const fps = Math.max(1, s.settings.fps || 30);
+    const start = Math.max(0, Math.min(s.rangeStart ?? 0, s.duration));
+    const end = Math.max(start, Math.min(s.rangeEnd ?? s.duration, s.duration));
+    const totalFrames = Math.max(1, Math.round((end - start) * fps));
+    const frames = Math.min(totalFrames, 1800);
+    const prev = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, playing: s.playing, time: s.currentTime };
+    setExportingUi(true);
+    exportCancelRequested = false;
+    const endExportRender = beginExportRender();
+    ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false; setState({ playing: false });
+    try {
+      toast(`Encoding frame-accurate MP4 (${frames} frames)...`);
+      const size = getExportSize();
+      const result = await exportFrameAccurateMp4({
+        canvas: ctx.renderer.domElement,
+        fps,
+        frameCount: frames,
+        width: Math.round(size.w),
+        height: Math.round(size.h),
+        name: safeName(getState().projectTitle),
+        onProgress: (i, total) => { if (i % 10 === 0 || i === total) toast(`Encoding MP4 ${i}/${total}...`); },
+        shouldCancel: () => exportCancelRequested,
+        renderFrame: async (i) => {
+          const t = start + (i / fps);
+          setState({ currentTime: Math.min(end, t) });
+          applyPose(figure, getState().currentTime);
+          applyPropPoses(propObjects, getState().currentTime);
+          applySceneConstraints();
+          applyCameraFromState(true);
+          syncMorphTargets();
+          syncSkinnedFigure();
+          syncSelectionRing();
+          renderFrame();
+        },
+      });
+      if (result.cancelled) toast('MP4 export cancelled', 'info');
+      else toast(`Frame-accurate MP4 exported (${frames} frames)`);
+    } catch (e) {
+      toast((e as Error).message || 'MP4 export failed', 'error');
+    } finally {
+      endExportRender();
+      setExportingUi(false);
+      ghostPrev.root.visible = prev.p; ghostNext.root.visible = prev.n; ring.visible = prev.r;
+      setState({ currentTime: prev.time, playing: false });
+    }
   });
   topbar.querySelector<HTMLInputElement>('[data-import-glb]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];

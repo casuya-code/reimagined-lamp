@@ -16,7 +16,7 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 Implemented in the web studio so far:
 - HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, DOF (`BokehPass`), and color grade/vignette/LUT (`ShaderPass`) with quality/perf gating.
 - Camera keyframes/target/FOV sampling with roll/shake, named shots with notes, camera timeline panel, editable graph keys with bezier handles.
-- Audio import + playback/scrub sync, PNG snapshot/GLB/video export (MP4 when browser-supported, else WebM; best-effort audio capture), deterministic PNG-sequence ZIP export, export progress/cancel for sequence renders, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
+- Audio import + playback/scrub sync, PNG snapshot/GLB/video export, frame-accurate MP4 export (WebCodecs + mp4-muxer, deterministic frame stepping/progress/cancel), realtime Video export (MediaRecorder MP4/WebM fallback with best-effort audio), deterministic PNG-sequence ZIP export, and export resolution presets (viewport/720p/1080p/1440p/custom) with aspect-aware framing.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
 - IndexedDB blob asset store for GLB/HDRI/audio/LUT/material textures (asset refs in local state/drafts, inlined on JSON export/server save for portability) + IndexedDB draft storage with localStorage fallback/migration.
 - PNG sequence ZIP packaging moved to a Web Worker with progress toasts; GLB import shows load progress.
@@ -32,7 +32,7 @@ Implemented in the web studio so far:
 - Water system (complete pass): animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, depth-buffer shoreline/contact foam (scene depth pass + shader soft-edge blend), plus terrain-height shoreline overlay fallback.
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), automatic simplified-mesh LOD generation for imported models (workerized simplification, mid/low LODs; skinned/morph meshes preserved), and distance-based LOD switching with proxy fallback.
 
-Still intentionally external or future work: authored facial rig/phoneme auto-retarget libraries and frame-accurate MP4 mux.
+Still intentionally external or future work: authored facial rig/phoneme auto-retarget libraries and audio muxing for frame-accurate MP4 exports.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -77,7 +77,7 @@ Still intentionally external or future work: authored facial rig/phoneme auto-re
 - [x] **No LOD/instancing:** foliage uses instanced rendering (true LOD/billboards still future).
 - **Renderer inconsistency:** WebGPU path does not apply same pixel-ratio/shadow defaults as WebGL fallback (`rendererSetup.ts`).
 - **No quality tiers:** no dynamic resolution/pixel ratio, no feature gating by device.
-- **Export limits:** WebM recording is real-time (`MediaRecorder`) and codec-dependent; not frame-accurate.
+- **Export limits:** realtime "Video" export uses `MediaRecorder` (codec-dependent, not frame-accurate). "MP4" uses deterministic frame stepping + WebCodecs muxing when supported (no audio mux in that path yet).
 
 ### Performance/robustness work
 - [ ] Asset budget system: max texture size, poly/mesh count warnings, file size limits.
@@ -127,7 +127,7 @@ Still intentionally external or future work: authored facial rig/phoneme auto-re
 
 ## 6) Definition of done for "cinematic-ready (web)"
 - [ ] Skinned character + morph/facial playback works on imported GLB.
-- [ ] Camera shots/cuts are timeline-driven and exportable frame-accurately.
+- [x] Camera shots/cuts are timeline-driven and exportable in deterministic frame-accurate MP4/PNG-sequence paths.
 - [ ] HDRI/fog/post-FX produce stable visual style with quality tiers.
 - [ ] 60s scene exports as PNG sequence without timing drift.
 - [ ] Large scene (realistic target set) runs within defined FPS/memory budgets on Low/Medium/High presets.
