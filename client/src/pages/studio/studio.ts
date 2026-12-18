@@ -555,8 +555,10 @@ export async function mountStudio(root: HTMLElement) {
   let terrainBrush = { size: 1.5, strength: 0.35 };
   let terrainSculpting = false;
   let terrainStroke: { heights: number[]; paint: number[] } | null = null;
-  window.addEventListener('studio:terrain-mode', (e: any) => { terrainMode = e.detail?.mode || 'off'; if (terrainMode === 'off') { terrainSculpting = false; rig.controls.enabled = true; } });
-  window.addEventListener('studio:terrain-brush', (e: any) => { if (e.detail?.size != null) terrainBrush.size = Number(e.detail.size); if (e.detail?.strength != null) terrainBrush.strength = Number(e.detail.strength); });
+  const onTerrainMode = (e: any) => { terrainMode = e.detail?.mode || 'off'; if (terrainMode === 'off') { terrainSculpting = false; rig.controls.enabled = true; } };
+  const onTerrainBrush = (e: any) => { if (e.detail?.size != null) terrainBrush.size = Number(e.detail.size); if (e.detail?.strength != null) terrainBrush.strength = Number(e.detail.strength); };
+  window.addEventListener('studio:terrain-mode', onTerrainMode);
+  window.addEventListener('studio:terrain-brush', onTerrainBrush);
 
   function sculptTerrainAt(clientX: number, clientY: number, commitToState: boolean) {
     const t = getState().terrain;
@@ -2680,6 +2682,8 @@ export async function mountStudio(root: HTMLElement) {
     window.removeEventListener('beforeunload', beforeUnload);
     window.removeEventListener('keydown', onKey);
     document.removeEventListener('click', onDocumentClick);
+    window.removeEventListener('studio:terrain-mode', onTerrainMode as EventListener);
+    window.removeEventListener('studio:terrain-brush', onTerrainBrush as EventListener);
     window.clearInterval(draftTimer);
     window.clearInterval(serverAutosave);
     try { collabPanel.disconnect(); } catch {}
