@@ -1,5 +1,5 @@
 import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, MorphState } from '../types/studio.types';
-import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
+import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -56,6 +56,7 @@ function defaultState(): AppState {
     audio: null,
     terrain: defaultTerrain(),
     foliage: [],
+    water: defaultWater(),
   };
 }
 
@@ -105,6 +106,7 @@ function snapshotState() {
     audio: s.audio,
     terrain: s.terrain,
     foliage: s.foliage,
+    water: s.water,
     skin: s.skin,
     plugins: s.plugins,
   });
@@ -889,6 +891,7 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     audio: state.audio,
     terrain: state.terrain,
     foliage: state.foliage,
+    water: state.water,
     settings: state.settings,
     selectedJoint: state.selectedJoint,
     props: state.props,
@@ -959,6 +962,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     audio: (data as any).audio || null,
     terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
     foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],
+    water: (data as any).water ? { ...defaultWater(), ...(data as any).water } : defaultWater(),
   });
   suspendHistory = false;
   history.past = [];
@@ -1052,6 +1056,7 @@ export function setAudio(audio: AppState['audio']) { pushHistory(); setState({ a
 export function setTerrain(patch: Partial<AppState['terrain']>) { setState({ terrain: { ...state.terrain, ...patch }, dirty: true }); }
 export function setTerrainData(terrain: AppState['terrain']) { setState({ terrain, dirty: true }); }
 export function setFoliage(foliage: AppState['foliage']) { setState({ foliage, dirty: true }); }
+export function setWater(patch: Partial<AppState['water']>) { setState({ water: { ...state.water, ...patch }, dirty: true }); }
 export function addFoliageSystem(kind: 'grass'|'tree'|'rock') {
   pushHistory();
   const id = crypto.randomUUID();

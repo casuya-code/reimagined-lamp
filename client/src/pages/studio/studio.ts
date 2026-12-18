@@ -16,6 +16,7 @@ import { setupLighting } from '../../scene3d/lightingRig';
 import { buildEnvironment } from '../../scene3d/environment';
 import { createTerrainSystem } from '../../scene3d/terrainSystem';
 import { buildFoliageGroup } from '../../scene3d/foliageSystem';
+import { createWaterSystem } from '../../scene3d/waterSystem';
 import { buildFigure } from '../../scene3d/figureBuilder';
 import { startAnimationLoop, applyPropPoses, applyPose } from '../../scene3d/animationLoop';
 import { disposeScene } from '../../scene3d/sceneDispose';
@@ -230,6 +231,8 @@ export async function mountStudio(root: HTMLElement) {
   let foliageGroup = new THREE.Group();
   ctx.scene.add(foliageGroup);
   let lastFoliageSig = '';
+  const water = createWaterSystem();
+  ctx.scene.add(water.mesh);
   const figure = buildFigure(getState().settings.figure);
   ctx.scene.add(figure.root);
   const ghostPrev = buildFigure(getState().settings.figure);
@@ -1278,6 +1281,10 @@ export async function mountStudio(root: HTMLElement) {
     ctx.scene.add(foliageGroup);
   }
 
+  function syncWater() {
+    water.sync(getState().water);
+  }
+
   function syncSkinnedFigure() {
     const s = getState();
     const useFigureSkin = !!s.skin.enabled && activeSkinSource === 'figure';
@@ -1378,6 +1385,7 @@ export async function mountStudio(root: HTMLElement) {
     syncTerrain();
     syncFigureTerrainPlacement();
     syncFoliage();
+    syncWater();
     // collab presence/selection broadcast (throttled by change)
     const s = getState();
     const selKey = `${s.selectedJoint || ''}|${s.selectedPropId || ''}|${s.currentTime.toFixed(2)}`;
@@ -1470,6 +1478,7 @@ export async function mountStudio(root: HTMLElement) {
 
   const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
     environment.update(dt);
+    water.update(getState().water, dt);
     monitorPerformance(dt);
     if (!getState().playing) rig.controls.update();
     // Physics simulation step (fixed timestep accumulator)
@@ -1922,6 +1931,9 @@ export async function mountStudio(root: HTMLElement) {
   applySettingsToScene();
   syncPropObjects();
   syncPropMaterials();
+  syncTerrain();
+  syncFoliage();
+  syncWater();
   syncPanels();
   updateTimeline();
   updateInspector();
@@ -1993,6 +2005,7 @@ export async function mountStudio(root: HTMLElement) {
     ktx2.dispose();
     paintSystem.dispose();
     terrain.dispose();
+    water.dispose();
     foliageGroup.traverse((obj: any) => { if (obj.geometry) obj.geometry.dispose?.(); if (obj.material) (Array.isArray(obj.material)?obj.material:[obj.material]).forEach((m:any)=>m.dispose?.()); });
     gizmo.dispose();
     rig.controls.dispose();

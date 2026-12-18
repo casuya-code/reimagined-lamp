@@ -24,8 +24,9 @@ Implemented in the web studio so far:
 - Shadow map size/bias controls, fog mode/density controls, render-aspect and title/action safe-frame guides, and expanded Scene panel controls for all new systems.
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
+- Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave controls.
 
-Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, water reflections/refraction, true LOD/billboards, IndexedDB blob asset store, worker decoding, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, true LOD/billboards, IndexedDB blob asset store, worker decoding, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -44,7 +45,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [x] **HDRI/environment lighting** (PMREM) + background/sky controls.
 - [x] **Fog** (linear/exp) and atmospheric depth controls.
 - [x] Terrain system: heightmap/mesh terrain, painting/scatter placement hooks.
-- [ ] Water: shader-based water plane (normals/reflection/refraction), shoreline params (not just decorative ribbons).
+- [x] Water: shader-lite water plane (animated normals + physical transmission/refraction + env reflections); shoreline/foam sim still future.
 - [x] Foliage/props scattering with **InstancedMesh** (grass/trees/rocks), per-instance transforms/colors.
 - [x] Post-processing stack (`EffectComposer`): bloom, tone mapping/exposure, DOF, color grade/vignette, 1D/3D LUT image support (AA still future).
 - [x] Shadow quality controls: resolution, bias (cascade/directional tuning still future).

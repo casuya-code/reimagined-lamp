@@ -283,6 +283,22 @@ export interface FoliageSystem {
   scaleMax: number;
 }
 
+export interface WaterSettings {
+  enabled: boolean;
+  level: number;
+  size: number;
+  color: string;
+  opacity: number;
+  roughness: number;
+  waveSpeed: number;
+  waveHeight: number;
+  envIntensity: number;
+}
+
+export function defaultWater(): WaterSettings {
+  return { enabled: false, level: 0, size: 24, color: '#2c7f9e', opacity: 0.82, roughness: 0.12, waveSpeed: 1, waveHeight: 0.08, envIntensity: 1 };
+}
+
 export interface CameraKeyframe {
   id: string;
   time: number;
@@ -380,6 +396,7 @@ export interface SceneData {
   audio?: AudioTrack | null;
   terrain?: TerrainSettings;
   foliage?: FoliageSystem[];
+  water?: WaterSettings;
   settings?: SceneSettings;
   selectedJoint?: string | null;
   props?: SceneProp[];
@@ -441,6 +458,7 @@ export interface AppState {
   audio: AudioTrack | null;
   terrain: TerrainSettings;
   foliage: FoliageSystem[];
+  water: WaterSettings;
 }
 
 export interface ProjectSummary {

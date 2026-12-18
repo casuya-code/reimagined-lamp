@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 
@@ -162,6 +162,16 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small danger-text" data-foliage-clear>Clear</button>
       </div>
       <div class="muted small" data-foliage-count style="margin-bottom:8px;"></div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Water (shader-lite)</div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-water-enabled /> Enable water plane</label>
+      <div class="field"><label>Water color</label><input type="color" data-water-color /></div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Level / Size</label><input type="number" min="-10" max="10" step="0.05" data-water-level /><input type="number" min="2" max="200" step="1" data-water-size />
+        <label>Opacity / Rough</label><input type="number" min="0.05" max="1" step="0.01" data-water-opacity /><input type="number" min="0" max="1" step="0.01" data-water-roughness />
+        <label>Wave H / Speed</label><input type="number" min="0" max="1" step="0.01" data-water-wave-h /><input type="number" min="0" max="5" step="0.05" data-water-wave-speed />
+        <label>Env reflect</label><input type="number" min="0" max="3" step="0.05" data-water-env /><span class="muted small">HDRI/reflections</span>
+      </div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Camera / Shots / Audio</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -347,6 +357,24 @@ export function mountScenePanel(root: HTMLElement) {
     btn.addEventListener('click', () => addFoliageSystem((btn.dataset.foliageAdd as any) || 'grass'));
   });
   panel.querySelector('[data-foliage-clear]')?.addEventListener('click', () => setFoliage([]));
+  const waterEnabled = panel.querySelector<HTMLInputElement>('[data-water-enabled]')!;
+  const waterColor = panel.querySelector<HTMLInputElement>('[data-water-color]')!;
+  const waterLevel = panel.querySelector<HTMLInputElement>('[data-water-level]')!;
+  const waterSize = panel.querySelector<HTMLInputElement>('[data-water-size]')!;
+  const waterOpacity = panel.querySelector<HTMLInputElement>('[data-water-opacity]')!;
+  const waterRoughness = panel.querySelector<HTMLInputElement>('[data-water-roughness]')!;
+  const waterWaveH = panel.querySelector<HTMLInputElement>('[data-water-wave-h]')!;
+  const waterWaveSpeed = panel.querySelector<HTMLInputElement>('[data-water-wave-speed]')!;
+  const waterEnv = panel.querySelector<HTMLInputElement>('[data-water-env]')!;
+  waterEnabled.addEventListener('change', () => setWater({ enabled: waterEnabled.checked }));
+  waterColor.addEventListener('input', () => setWater({ color: waterColor.value }));
+  waterLevel.addEventListener('input', () => setWater({ level: Number(waterLevel.value) }));
+  waterSize.addEventListener('input', () => setWater({ size: Number(waterSize.value) }));
+  waterOpacity.addEventListener('input', () => setWater({ opacity: Number(waterOpacity.value) }));
+  waterRoughness.addEventListener('input', () => setWater({ roughness: Number(waterRoughness.value) }));
+  waterWaveH.addEventListener('input', () => setWater({ waveHeight: Number(waterWaveH.value) }));
+  waterWaveSpeed.addEventListener('input', () => setWater({ waveSpeed: Number(waterWaveSpeed.value) }));
+  waterEnv.addEventListener('input', () => setWater({ envIntensity: Number(waterEnv.value) }));
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
   onion.addEventListener('change', () => updateSettings({ onionSkinEnabled: onion.checked }));
   const ik = panel.querySelector<HTMLInputElement>('[data-ik]')!;
@@ -493,6 +521,16 @@ export function mountScenePanel(root: HTMLElement) {
     const total = f.reduce((n,s)=>n+(s.count||0),0);
     const foliageCount = panel.querySelector<HTMLElement>('[data-foliage-count]');
     if (foliageCount) foliageCount.textContent = `Foliage systems: ${f.length} (${total} instances)`;
+    const w = getState().water;
+    waterEnabled.checked = !!w.enabled;
+    if (document.activeElement !== waterColor) waterColor.value = w.color || '#2c7f9e';
+    if (document.activeElement !== waterLevel) waterLevel.value = String(w.level ?? 0);
+    if (document.activeElement !== waterSize) waterSize.value = String(w.size ?? 24);
+    if (document.activeElement !== waterOpacity) waterOpacity.value = String(w.opacity ?? 0.82);
+    if (document.activeElement !== waterRoughness) waterRoughness.value = String(w.roughness ?? 0.12);
+    if (document.activeElement !== waterWaveH) waterWaveH.value = String(w.waveHeight ?? 0.08);
+    if (document.activeElement !== waterWaveSpeed) waterWaveSpeed.value = String(w.waveSpeed ?? 1);
+    if (document.activeElement !== waterEnv) waterEnv.value = String(w.envIntensity ?? 1);
     onion.checked = st.onionSkinEnabled;
     ik.checked = st.ikEnabled;
     autokey.checked = st.autoKeyEnabled;
