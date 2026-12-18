@@ -2430,6 +2430,29 @@ export async function mountStudio(root: HTMLElement) {
         });
       } else if (tr.target === 'camera') {
         if (tr.property === 'fov') { ctx.camera.fov = v; ctx.camera.updateProjectionMatrix(); }
+      } else if (tr.target === 'settings') {
+        if (tr.property === 'exposure') ctx.renderer.toneMappingExposure = v;
+      } else if (tr.target === 'fog') {
+        const fog = ctx.scene.fog as any;
+        if (fog && tr.property === 'density' && fog.density != null) fog.density = Math.max(0, v);
+        if (fog && tr.property === 'near' && fog.near != null) fog.near = v;
+        if (fog && tr.property === 'far' && fog.far != null) fog.far = v;
+      } else if (tr.target === 'water') {
+        const w: any = (getState() as any).water;
+        if (w) {
+          if (tr.property === 'level') w.level = v;
+          if (tr.property === 'waveHeight') w.waveHeight = v;
+          if (tr.property === 'opacity') w.opacity = v;
+          if (tr.property === 'roughness') w.roughness = v;
+        }
+      } else if (tr.target === 'post') {
+        // applied later via settings read; patch runtime values where possible
+        const s:any = getState().settings;
+        s.post = s.post || {};
+        if (tr.property === 'bloomStrength') s.post.bloomStrength = v;
+        if (tr.property === 'bloomThreshold') s.post.bloomThreshold = v;
+        if (tr.property === 'dofFocus') s.post.dofFocus = v;
+        if (tr.property === 'dofMaxBlur') s.post.dofMaxBlur = v;
       } else if (tr.target.startsWith('prop:')) {
         const propId = tr.target.slice(5);
         const obj = propObjects.get(propId);

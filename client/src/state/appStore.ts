@@ -1091,7 +1091,7 @@ export function samplePropertyTrackValue(target: string, property: string, time 
   if ((b.easing || a.easing) === 'step') return Number(a.value);
   return lerp(Number(a.value), Number(b.value), tt);
 }
-export function addParticleEmitter(preset: 'sparks'|'dust'|'pour' = 'sparks') {
+export function addParticleEmitter(preset: 'sparks'|'dust'|'pour'|'smoke'|'fire'|'splash' = 'sparks') {
   pushHistory();
   const selectedProp = state.selectedPropId;
   const base = {
@@ -1100,16 +1100,16 @@ export function addParticleEmitter(preset: 'sparks'|'dust'|'pour' = 'sparks') {
     enabled: true,
     preset,
     seed: Math.floor(Math.random()*100000),
-    rate: preset === 'sparks' ? 120 : preset === 'dust' ? 40 : 90,
-    burst: 0,
-    lifetime: preset === 'sparks' ? 0.7 : preset === 'dust' ? 2.5 : 1.4,
-    speed: preset === 'sparks' ? 3 : preset === 'dust' ? 0.6 : 1.8,
-    spread: preset === 'sparks' ? 0.5 : preset === 'dust' ? 1.2 : 0.35,
-    gravity: (preset === 'dust' ? [0,-0.2,0] : [0,-4.5,0]) as [number,number,number],
-    drag: preset === 'dust' ? 0.15 : 0.05,
-    size: preset === 'sparks' ? 0.04 : preset === 'dust' ? 0.08 : 0.05,
-    color: preset === 'sparks' ? '#ffcc66' : preset === 'dust' ? '#cbb89a' : '#7ec8ff',
-    opacity: preset === 'dust' ? 0.35 : 0.9,
+    rate: preset === 'sparks' ? 120 : preset === 'dust' ? 40 : preset === 'pour' ? 90 : preset === 'smoke' ? 35 : preset === 'fire' ? 80 : 140,
+    burst: preset === 'splash' ? 40 : 0,
+    lifetime: preset === 'sparks' ? 0.7 : preset === 'dust' ? 2.5 : preset === 'pour' ? 1.4 : preset === 'smoke' ? 3.2 : preset === 'fire' ? 0.9 : 1.1,
+    speed: preset === 'sparks' ? 3 : preset === 'dust' ? 0.6 : preset === 'pour' ? 1.8 : preset === 'smoke' ? 0.7 : preset === 'fire' ? 1.6 : 2.4,
+    spread: preset === 'sparks' ? 0.5 : preset === 'dust' ? 1.2 : preset === 'pour' ? 0.35 : preset === 'smoke' ? 0.8 : preset === 'fire' ? 0.45 : 0.9,
+    gravity: (preset === 'dust' ? [0,-0.2,0] : preset === 'smoke' ? [0,0.35,0] : preset === 'fire' ? [0,0.8,0] : [0,-4.5,0]) as [number,number,number],
+    drag: preset === 'dust' ? 0.15 : preset === 'smoke' ? 0.25 : 0.05,
+    size: preset === 'sparks' ? 0.04 : preset === 'dust' ? 0.08 : preset === 'pour' ? 0.05 : preset === 'smoke' ? 0.18 : preset === 'fire' ? 0.09 : 0.05,
+    color: preset === 'sparks' ? '#ffcc66' : preset === 'dust' ? '#cbb89a' : preset === 'pour' ? '#7ec8ff' : preset === 'smoke' ? '#9a9a9a' : preset === 'fire' ? '#ff7a2f' : '#8fd3ff',
+    opacity: preset === 'dust' ? 0.35 : preset === 'smoke' ? 0.28 : preset === 'fire' ? 0.75 : 0.9,
     position: [0,1,0] as [number,number,number],
     direction: [0,1,0] as [number,number,number],
     parentPropId: selectedProp || null,

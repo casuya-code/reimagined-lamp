@@ -474,7 +474,7 @@ export interface ParticleEmitter {
   id: string;
   name: string;
   enabled: boolean;
-  preset: 'sparks' | 'dust' | 'pour' | 'custom';
+  preset: 'sparks' | 'dust' | 'pour' | 'smoke' | 'fire' | 'splash' | 'custom';
   seed: number;
   rate: number; // particles/sec
   burst: number;

@@ -1,4 +1,4 @@
-﻿import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint, addPath, removePath, updatePath, addPathPoint, makePropInstancedGrid, distributePropAlongPath, setPropertyTrackKey, addParticleEmitter, clearParticleEmitters, updateParticleEmitter, removeParticleEmitter, addAgentInstance, removeAgentInstance, updateAgentInstance, addAssetRecord, removeAssetRecord, updateAssetRecord, updateProp, scatterPropRandom } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -272,6 +272,9 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-particle-add="sparks">+Sparks</button>
         <button class="ghost small" data-particle-add="dust">+Dust</button>
         <button class="ghost small" data-particle-add="pour">+Pour</button>
+        <button class="ghost small" data-particle-add="smoke">+Smoke</button>
+        <button class="ghost small" data-particle-add="fire">+Fire</button>
+        <button class="ghost small" data-particle-add="splash">+Splash</button>
         <button class="ghost small" data-particle-clear>Clear</button>
       </div>
       <div class="muted small" data-particle-count style="margin-bottom:8px;"></div>
@@ -284,14 +287,38 @@ export function mountScenePanel(root: HTMLElement) {
         <label class="small">Size <input data-p-size type="number" step="0.01" style="width:64px"/></label>
         <label class="small">Burst <input data-p-burst type="number" step="1" style="width:64px"/></label>
         <label class="small">Spread <input data-p-spread type="number" step="0.05" style="width:64px"/></label>
-        <label class="small">GravityY <input data-p-gy type="number" step="0.1" style="width:64px"/></label>
+        <label class="small">Seed <input data-p-seed type="number" step="1" style="width:72px"/></label>
+        <label class="small">GX <input data-p-gx type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">GY <input data-p-gy type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">GZ <input data-p-gz type="number" step="0.1" style="width:56px"/></label>
         <label class="small">Drag <input data-p-drag type="number" step="0.01" style="width:64px"/></label>
         <label class="small">Opacity <input data-p-opacity type="number" step="0.05" style="width:64px"/></label>
+        <label class="small">PX <input data-p-px type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">PY <input data-p-py type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">PZ <input data-p-pz type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">DX <input data-p-dx type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">DY <input data-p-dy type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">DZ <input data-p-dz type="number" step="0.1" style="width:56px"/></label>
+        <label class="small">Start <input data-p-start type="number" step="0.1" style="width:64px"/></label>
+        <label class="small">End <input data-p-end type="number" step="0.1" style="width:64px"/></label>
+        <label class="inline small"><input type="checkbox" data-p-world checked/> World</label>
         <label class="small">Color <input data-p-color type="color" style="width:48px"/></label>
         <button class="ghost small" data-p-apply>Apply</button>
+        <button class="ghost small" data-p-duplicate>Duplicate</button>
         <button class="ghost small danger-text" data-p-delete>Delete</button>
       </div>
       <div data-particles-list style="margin-bottom:8px;"></div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Property Tracks (Phase 3)</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        <label class="small">Target <select data-track-target style="max-width:150px;"><option value="settings">settings</option><option value="camera">camera</option><option value="fog">fog</option><option value="water">water</option><option value="post">post</option><option value="light.key">light.key</option><option value="light.fill">light.fill</option><option value="light.rim">light.rim</option><option value="material.figure">material.figure</option></select></label>
+        <label class="small">Property <select data-track-prop style="max-width:150px;"><option value="exposure">exposure</option><option value="fov">fov</option><option value="density">density</option><option value="level">level</option><option value="waveHeight">waveHeight</option><option value="opacity">opacity</option><option value="roughness">roughness</option><option value="intensity">intensity</option><option value="bloomStrength">bloomStrength</option><option value="bloomThreshold">bloomThreshold</option><option value="dofFocus">dofFocus</option><option value="dofMaxBlur">dofMaxBlur</option></select></label>
+        <label class="small">Value <input data-track-value type="number" step="0.1" style="width:80px" value="1"/></label>
+      </div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-track-key>Key at Time</button>
+      </div>
+      <div class="muted small" data-track-count style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Pose Library (local)</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -672,30 +699,41 @@ export function mountScenePanel(root: HTMLElement) {
     const sel = (panel.querySelector<HTMLSelectElement>('[data-p-select]')!)?.value;
     const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
     if (!p) return;
-    const name = (panel.querySelector<HTMLInputElement>('[data-p-name]')!)?.value;
-    const rate = Number((panel.querySelector<HTMLInputElement>('[data-p-rate]')!)?.value);
-    const life = Number((panel.querySelector<HTMLInputElement>('[data-p-life]')!)?.value);
-    const speed = Number((panel.querySelector<HTMLInputElement>('[data-p-speed]')!)?.value);
-    const size = Number((panel.querySelector<HTMLInputElement>('[data-p-size]')!)?.value);
-    const burst = Number((panel.querySelector<HTMLInputElement>('[data-p-burst]')!)?.value);
-    const spread = Number((panel.querySelector<HTMLInputElement>('[data-p-spread]')!)?.value);
-    const gy = Number((panel.querySelector<HTMLInputElement>('[data-p-gy]')!)?.value);
-    const drag = Number((panel.querySelector<HTMLInputElement>('[data-p-drag]')!)?.value);
-    const opacity = Number((panel.querySelector<HTMLInputElement>('[data-p-opacity]')!)?.value);
-    const color = (panel.querySelector<HTMLInputElement>('[data-p-color]')!)?.value;
+    const gv = (s:string)=> (panel.querySelector<HTMLInputElement>(s) as HTMLInputElement | null)?.value ?? '';
+    const num = (s:string)=> Number(gv(s));
     const patch:any = {};
-    if (name && name.trim()) patch.name = name.trim();
+    const name = gv('[data-p-name]'); if (name.trim()) patch.name = name.trim();
+    const rate=num('[data-p-rate]'), life=num('[data-p-life]'), speed=num('[data-p-speed]'), size=num('[data-p-size]');
+    const burst=num('[data-p-burst]'), spread=num('[data-p-spread]'), drag=num('[data-p-drag]'), opacity=num('[data-p-opacity]');
+    const gx=num('[data-p-gx]'), gy=num('[data-p-gy]'), gz=num('[data-p-gz]');
+    const px=num('[data-p-px]'), py=num('[data-p-py]'), pz=num('[data-p-pz]');
+    const dx=num('[data-p-dx]'), dy=num('[data-p-dy]'), dz=num('[data-p-dz]');
+    const start=num('[data-p-start]'), end=num('[data-p-end]'), seed=num('[data-p-seed]');
     if (Number.isFinite(rate) && rate>0) patch.rate = rate;
     if (Number.isFinite(life) && life>0) patch.lifetime = life;
     if (Number.isFinite(speed) && speed>0) patch.speed = speed;
     if (Number.isFinite(size) && size>0) patch.size = size;
     if (Number.isFinite(burst) && burst>=0) patch.burst = burst;
     if (Number.isFinite(spread) && spread>=0) patch.spread = spread;
-    if (Number.isFinite(gy)) patch.gravity = [p.gravity?.[0] ?? 0, gy, p.gravity?.[2] ?? 0];
     if (Number.isFinite(drag) && drag>=0) patch.drag = drag;
     if (Number.isFinite(opacity)) patch.opacity = Math.max(0, Math.min(1, opacity));
-    if (color) patch.color = color;
+    if ([gx,gy,gz].every(Number.isFinite)) patch.gravity = [gx,gy,gz];
+    if ([px,py,pz].every(Number.isFinite)) patch.position = [px,py,pz];
+    if ([dx,dy,dz].every(Number.isFinite)) patch.direction = [dx,dy,dz];
+    if (Number.isFinite(start)) patch.startTime = Math.max(0, start);
+    if (Number.isFinite(end)) patch.endTime = Math.max(0, end);
+    if (Number.isFinite(seed)) patch.seed = Math.floor(seed);
+    patch.worldSpace = !!(panel.querySelector<HTMLInputElement>('[data-p-world]')?.checked);
+    const color = (panel.querySelector<HTMLInputElement>('[data-p-color]')!)?.value; if (color) patch.color = color;
     updateParticleEmitter(p.id, patch);
+  });
+  panel.querySelector('[data-p-duplicate]')?.addEventListener('click', () => {
+    const list = (((getState() as any).particles)||[]) as any[];
+    const sel = (panel.querySelector<HTMLSelectElement>('[data-p-select]')!)?.value;
+    const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
+    if (!p) return;
+    const id = addParticleEmitter((p.preset as any) || 'custom');
+    updateParticleEmitter(id, { ...p, id, name: (p.name||'Emitter') + ' Copy', position: [ (p.position?.[0]||0)+0.3, p.position?.[1]||0, p.position?.[2]||0 ] });
   });
   panel.querySelector('[data-p-delete]')?.addEventListener('click', () => {
     const list = (((getState() as any).particles)||[]) as any[];
@@ -703,7 +741,6 @@ export function mountScenePanel(root: HTMLElement) {
     const p = list.find((x:any)=>x.id===sel) || list[list.length-1];
     if (p) removeParticleEmitter(p.id);
   });
-
   // Assets / Agents
   panel.querySelector('[data-asset-add]')?.addEventListener('click', () => {
     const name = prompt('Asset name', 'New Asset') || 'New Asset';
@@ -737,6 +774,13 @@ export function mountScenePanel(root: HTMLElement) {
     const propId = s.selectedPropId || s.props[0]?.id;
     if (!propId) { alert('Select a prop first.'); return; }
     makePropInstancedGrid(propId, 8, 1, 8, 1.5);
+  });
+  panel.querySelector('[data-track-key]')?.addEventListener('click', () => {
+    const s = getState();
+    const target = (panel.querySelector<HTMLSelectElement>('[data-track-target]')?.value || 'settings').trim();
+    const property = (panel.querySelector<HTMLSelectElement>('[data-track-prop]')?.value || 'exposure').trim();
+    const value = Number((panel.querySelector<HTMLInputElement>('[data-track-value]') as HTMLInputElement)?.value ?? 1);
+    setPropertyTrackKey(target, property, s.currentTime, value);
   });
   panel.querySelector('[data-path-instances]')?.addEventListener('click', () => {
     const s = getState();
@@ -888,10 +932,17 @@ export function mountScenePanel(root: HTMLElement) {
       const set = (sel:string, v:any) => { const el = panel.querySelector<HTMLInputElement>(sel); if (el && document.activeElement !== el) el.value = String(v ?? ''); };
       set('[data-p-name]', selP.name || '');
       set('[data-p-rate]', selP.rate); set('[data-p-life]', selP.lifetime); set('[data-p-speed]', selP.speed); set('[data-p-size]', selP.size);
-      set('[data-p-burst]', selP.burst ?? 0); set('[data-p-spread]', selP.spread ?? 0.5); set('[data-p-gy]', selP.gravity?.[1] ?? -4.5);
+      set('[data-p-burst]', selP.burst ?? 0); set('[data-p-spread]', selP.spread ?? 0.5); set('[data-p-seed]', selP.seed ?? 0);
+      set('[data-p-gx]', selP.gravity?.[0] ?? 0); set('[data-p-gy]', selP.gravity?.[1] ?? -4.5); set('[data-p-gz]', selP.gravity?.[2] ?? 0);
       set('[data-p-drag]', selP.drag ?? 0); set('[data-p-opacity]', selP.opacity ?? 1);
+      set('[data-p-px]', selP.position?.[0] ?? 0); set('[data-p-py]', selP.position?.[1] ?? 0); set('[data-p-pz]', selP.position?.[2] ?? 0);
+      set('[data-p-dx]', selP.direction?.[0] ?? 0); set('[data-p-dy]', selP.direction?.[1] ?? 1); set('[data-p-dz]', selP.direction?.[2] ?? 0);
+      set('[data-p-start]', selP.startTime ?? 0); set('[data-p-end]', selP.endTime ?? 1);
+      const pw = panel.querySelector<HTMLInputElement>('[data-p-world]'); if (pw && document.activeElement !== pw) pw.checked = selP.worldSpace !== false;
       const pc = panel.querySelector<HTMLInputElement>('[data-p-color]'); if (pc && document.activeElement !== pc) pc.value = selP.color || '#ffffff';
     }
+    const trackCount = panel.querySelector<HTMLElement>('[data-track-count]');
+    if (trackCount) trackCount.textContent = `Tracks: ${(((getState() as any).tracks)||[]).length}`;
     const pListEl = panel.querySelector<HTMLElement>('[data-particles-list]');
     if (pListEl) {
       pListEl.innerHTML = pList.map((p:any)=>`<div style="display:flex;gap:6px;align-items:center;margin:2px 0;"><label class="inline small" style="flex:1;"><input type="checkbox" data-p-enabled="${p.id}" ${p.enabled!==false?'checked':''}/> ${p.name||p.preset||p.id.slice(0,6)}</label><button class="ghost small" data-p-pick="${p.id}">Edit</button><button class="ghost small danger-text" data-p-del="${p.id}">x</button></div>`).join('') || '<div class="muted small">No emitters.</div>';
