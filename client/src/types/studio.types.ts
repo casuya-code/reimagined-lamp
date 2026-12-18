@@ -22,10 +22,11 @@ export interface Keyframe {
 export interface MorphState {
   enabled: boolean;
   channels: Record<string, number>; // base influences, keyframes override when present
+  visemeMap?: Record<string, string>; // viseme -> morph target name
 }
 
 export function defaultMorph(): MorphState {
-  return { enabled: true, channels: {} };
+  return { enabled: true, channels: {}, visemeMap: {} };
 }
 
 // ---- NLA (Non-Linear Animation) ----

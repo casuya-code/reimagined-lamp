@@ -1,4 +1,4 @@
-import { applyMorphValues, clearMorphChannels, getState, sampleMorphAt, setMorphChannel, setMorphEnabled } from '../state/appStore';
+import { applyMorphValues, clearMorphChannels, getState, sampleMorphAt, setMorphChannel, setMorphEnabled, setVisemeMap } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
 type MorphRow = { row: HTMLElement; range: HTMLInputElement; num: HTMLInputElement };
@@ -29,6 +29,8 @@ export function mountMorphPanel(root: HTMLElement, listTargets: () => string[]) 
       <div class="controls wrap" style="margin-bottom:10px;">
         ${FACIAL_PRESETS.map((p, i) => `<button class="ghost small" data-preset="${i}">${p.label}</button>`).join('')}
       </div>
+      <div class="muted small" style="margin-bottom:6px;">Viseme map (auto-retarget)</div>
+      <div data-viseme-map style="display:flex;flex-direction:column;gap:4px;margin-bottom:10px;"></div>
       <div class="muted small" style="margin-bottom:6px;">Channels (slider edits auto-key when enabled)</div>
       <div data-morph-list style="display:flex;flex-direction:column;gap:5px;"></div>
     </div>`;
@@ -38,6 +40,7 @@ export function mountMorphPanel(root: HTMLElement, listTargets: () => string[]) 
   const enabled = panel.querySelector<HTMLInputElement>('[data-morph-enabled]')!;
   const status = panel.querySelector<HTMLElement>('[data-morph-status]')!;
   const list = panel.querySelector<HTMLElement>('[data-morph-list]')!;
+  const visemeMapEl = panel.querySelector<HTMLElement>('[data-viseme-map]')!;
   enabled.addEventListener('change', () => setMorphEnabled(enabled.checked));
   panel.querySelector('[data-morph-refresh]')?.addEventListener('click', render);
   panel.querySelector('[data-morph-clear]')?.addEventListener('click', () => clearMorphChannels());
@@ -67,12 +70,33 @@ export function mountMorphPanel(root: HTMLElement, listTargets: () => string[]) 
   let targetSig = '';
   const rows = new Map<string, MorphRow>();
 
+  let visemeSig = '';
   function render() {
     const s = getState();
     enabled.checked = s.morph.enabled !== false;
     const names = listTargets().slice().sort((a, b) => a.localeCompare(b));
     const sig = JSON.stringify(names);
     status.textContent = names.length ? `Active mesh: ${names.length} morph target${names.length === 1 ? '' : 's'}` : 'No morph targets on active mesh (import a GLB with morph targets)';
+
+    const visemes = ['aa','ee','ih','oh','ou','m','fv','l','rest'];
+    const nextVisemeSig = JSON.stringify([names, s.morph.visemeMap || {}]);
+    if (nextVisemeSig !== visemeSig) {
+      visemeSig = nextVisemeSig;
+      visemeMapEl.innerHTML = '';
+      visemes.forEach((v) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:6px;align-items:center;';
+        const sel = document.createElement('select');
+        sel.style.flex = '1';
+        const empty = document.createElement('option'); empty.value=''; empty.textContent='(auto)'; sel.appendChild(empty);
+        names.forEach((n) => { const o=document.createElement('option'); o.value=n; o.textContent=n; sel.appendChild(o); });
+        sel.value = (s.morph.visemeMap || {})[v] || '';
+        sel.addEventListener('change', () => setVisemeMap(v, sel.value));
+        const label = document.createElement('span'); label.className='muted small'; label.style.width='28px'; label.textContent=v;
+        row.appendChild(label); row.appendChild(sel);
+        visemeMapEl.appendChild(row);
+      });
+    }
 
     if (sig !== targetSig) {
       targetSig = sig;

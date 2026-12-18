@@ -2,6 +2,7 @@ import {
   addStoryMarker,
   addSubtitleCue,
   addLipSyncCue,
+  autoGenerateLipSyncFromCues,
   getState,
   removeStoryMarker,
   removeSubtitleCue,
@@ -54,7 +55,7 @@ export function mountStoryPanel(root: HTMLElement) {
       <div class="axis-grid" style="margin-bottom:6px;">
         <label>Intensity/Hold</label><input type="number" min="0" max="1" step="0.05" data-lip-intensity value="1" /><input type="number" min="0.05" max="2" step="0.05" data-lip-hold value="0.18" />
       </div>
-      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-lip-add>+ Lip Marker</button><button class="ghost small" data-lip-now>Use current time</button></div>
+      <div class="controls wrap" style="margin-bottom:8px;"><button class="ghost small" data-lip-add>+ Lip Marker</button><button class="ghost small" data-lip-now>Use current time</button><button class="ghost small" data-lip-auto>Auto from Cues</button></div>
       <div data-lip-list style="display:flex;flex-direction:column;gap:4px;"></div>
     </div>`;
   root.appendChild(panel);
@@ -95,6 +96,10 @@ export function mountStoryPanel(root: HTMLElement) {
   panel.querySelector('[data-lip-now]')?.addEventListener('click', () => { lipTime.value = String(getState().currentTime.toFixed(2)); });
   panel.querySelector('[data-lip-add]')?.addEventListener('click', () => {
     addLipSyncCue({ time: Math.max(0, Number(lipTime.value) || 0), viseme: lipViseme.value as any, intensity: Math.max(0, Math.min(1, Number(lipIntensity.value) || 1)), hold: Math.max(0.05, Number(lipHold.value) || 0.18) });
+  });
+  panel.querySelector('[data-lip-auto]')?.addEventListener('click', () => {
+    const n = autoGenerateLipSyncFromCues();
+    if (!n) alert('No subtitle cues found. Add cues first.');
   });
 
   let markerSig = '';

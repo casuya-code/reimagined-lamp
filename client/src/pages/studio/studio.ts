@@ -1010,7 +1010,8 @@ export async function mountStudio(root: HTMLElement) {
     l: ['l','th','mouthstretch','viseme_l'],
   };
   function applyLipSyncOverlay(values: Record<string, number>, names: string[], time: number) {
-    const cues = (getState().story.lipsync || []).slice().sort((a,b)=>a.time-b.time);
+    const stateNow = getState();
+    const cues = (stateNow.story.lipsync || []).slice().sort((a,b)=>a.time-b.time);
     if (!cues.length) return;
     const cue = [...cues].reverse().find((c) => time >= c.time && time <= c.time + Math.max(0.05, c.hold || 0.15));
     if (!cue) return;
@@ -1018,12 +1019,17 @@ export async function mountStudio(root: HTMLElement) {
     const t = (time - cue.time) / hold;
     const env = t < 0.2 ? t / 0.2 : t > 0.8 ? (1 - t) / 0.2 : 1;
     const intensity = Math.max(0, Math.min(1, (cue.intensity ?? 1) * Math.max(0, Math.min(1, env))));
-    const terms = VISEME_TERMS[cue.viseme] || [];
+    const mapped = stateNow.morph?.visemeMap?.[cue.viseme];
     // dampen other mouth-ish targets slightly
     for (const n of names) {
       const lower = n.toLowerCase();
       if (lower.includes('jaw') || lower.includes('mouth') || lower.includes('viseme')) values[n] = (values[n] || 0) * (1 - intensity * 0.7);
     }
+    if (mapped && names.includes(mapped)) {
+      values[mapped] = Math.max(values[mapped] || 0, intensity);
+      return;
+    }
+    const terms = VISEME_TERMS[cue.viseme] || [];
     for (const term of terms) {
       const match = names.find((n) => n.toLowerCase().includes(term));
       if (match) values[match] = Math.max(values[match] || 0, intensity);

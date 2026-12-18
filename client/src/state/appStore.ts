@@ -422,6 +422,12 @@ export function clearMorphChannels() {
   setState({ morph: { ...state.morph, channels: {} }, dirty: true });
 }
 
+export function setVisemeMap(viseme: string, target: string) {
+  const visemeMap = { ...(state.morph.visemeMap || {}) };
+  if (!target) delete visemeMap[viseme]; else visemeMap[viseme] = target;
+  setState({ morph: { ...state.morph, visemeMap }, dirty: true });
+}
+
 export function clampJointValue(joint: string, axis: 'x' | 'y' | 'z', value: number) {
   if (!state.settings.enforceJointLimits) return clamp(value, -Math.PI, Math.PI);
   const limits = getJointLimits(joint)[axis];
@@ -978,6 +984,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     morph: (data as any).morph ? {
       enabled: (data as any).morph.enabled !== false,
       channels: (data as any).morph.channels && typeof (data as any).morph.channels === 'object' ? { ...(data as any).morph.channels } : {},
+      visemeMap: (data as any).morph.visemeMap && typeof (data as any).morph.visemeMap === 'object' ? { ...(data as any).morph.visemeMap } : {},
     } : defaultMorph(),
     audio: (data as any).audio || null,
     terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
@@ -1081,6 +1088,36 @@ export function updateLipSyncCue(id: string, patch: Partial<Omit<LipSyncCue, 'id
 }
 export function removeLipSyncCue(id: string) {
   setState({ story: { ...state.story, lipsync: (state.story.lipsync || []).filter(c => c.id !== id) }, dirty: true });
+}
+
+export function autoGenerateLipSyncFromCues() {
+  const cues = [...(state.story.cues || [])].sort((a,b)=>a.start-b.start);
+  if (!cues.length) return 0;
+  const mapChar = (ch: string): LipSyncCue['viseme'] => {
+    if ('bmp'.includes(ch)) return 'm';
+    if ('fv'.includes(ch)) return 'fv';
+    if ('o'.includes(ch)) return 'oh';
+    if ('uwq'.includes(ch)) return 'ou';
+    if ('aei'.includes(ch)) return 'aa';
+    if ('yj'.includes(ch)) return 'ee';
+    if ('ltnrdszcxkg'.includes(ch)) return 'l';
+    return 'rest';
+  };
+  const out: LipSyncCue[] = [];
+  for (const cue of cues) {
+    const text = (cue.text || '').toLowerCase().replace(/[^a-z\s]/g, '');
+    const chars = text.replace(/\s+/g,' ').trim().split('');
+    const duration = Math.max(0.2, (cue.end - cue.start));
+    const step = duration / Math.max(1, chars.length);
+    chars.forEach((ch, i) => {
+      const viseme = mapChar(ch);
+      if (viseme === 'rest' || ch === ' ') return;
+      out.push({ id: crypto.randomUUID(), time: +(cue.start + i * step).toFixed(3), viseme, intensity: 0.8, hold: Math.max(0.06, step * 0.9) });
+    });
+  }
+  pushHistory();
+  setState({ story: { ...state.story, lipsync: out }, dirty: true });
+  return out.length;
 }
 
 export function setAudio(audio: AppState['audio']) { pushHistory(); setState({ audio, dirty: true }); }
