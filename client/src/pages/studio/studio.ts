@@ -5,7 +5,6 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
-import { SimplifyModifier } from 'three/examples/jsm/modifiers/SimplifyModifier.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -375,41 +374,71 @@ export async function mountStudio(root: HTMLElement) {
         model.traverse((obj: any) => { if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; } });
         group.add(model);
 
-        // Auto-generate simplified LOD meshes (pragmatic, non-destructive).
-        try {
-          const modifier = new SimplifyModifier();
-          const makeLod = (ratio: number, name: string) => {
-            const clone = model.clone(true);
-            clone.name = name;
-            clone.visible = false;
-            clone.traverse((obj: any) => {
-              if (!obj.isMesh || !obj.geometry) return;
-              if (obj.isSkinnedMesh) return; // avoid breaking skinning
-              if (obj.morphTargetInfluences?.length) return; // avoid breaking morphs
-              const geom = obj.geometry as THREE.BufferGeometry;
-              // SimplifyModifier needs non-indexed or indexed geometry; ensure position attribute exists.
-              const pos = geom.getAttribute('position');
-              if (!pos || pos.count < 30) return;
-              const target = Math.max(12, Math.floor(pos.count * ratio));
-              if (target >= pos.count) return;
-              try {
-                const simplified = modifier.modify(geom, Math.max(0, pos.count - target));
-                obj.geometry = simplified;
-              } catch {
-                // keep original geometry for this mesh
-              }
-            });
-            return clone;
-          };
-          const mid = makeLod(0.45, '__lodMid');
-          const low = makeLod(0.2, '__lodLow');
-          group.add(mid);
-          group.add(low);
-          (group.userData as any).autoLod = true;
-        } catch {
-          // ignore simplification failures
-        }
-
+        // Auto-generate simplified LOD meshes in a worker (pragmatic, non-destructive).
+        void (async () => {
+          try {
+            const makeLod = async (ratio: number, name: string) => {
+              const clone = model.clone(true);
+              clone.name = name;
+              clone.visible = false;
+              const meshes: any[] = [];
+              clone.traverse((obj: any) => {
+                if (!obj.isMesh || !obj.geometry) return;
+                if (obj.isSkinnedMesh) return;
+                if (obj.morphTargetInfluences?.length) return;
+                const geom = obj.geometry as THREE.BufferGeometry;
+                const pos = geom.getAttribute('position');
+                if (!pos || pos.count < 30) return;
+                const remove = Math.max(0, pos.count - Math.max(12, Math.floor(pos.count * ratio)));
+                if (remove <= 0) return;
+                meshes.push({ obj, geom, remove });
+              });
+              if (!meshes.length) return clone;
+              const req = {
+                id: Math.floor(Math.random() * 1e9),
+                geometries: meshes.map((m: any, i: number) => {
+                  const g = m.geom as THREE.BufferGeometry;
+                  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+                  const nor = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+                  const uv = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
+                  const idx = g.getIndex() as THREE.BufferAttribute | null;
+                  return {
+                    key: String(i),
+                    position: new Float32Array(pos.array as ArrayLike<number>),
+                    normal: nor ? new Float32Array(nor.array as ArrayLike<number>) : undefined,
+                    uv: uv ? new Float32Array(uv.array as ArrayLike<number>) : undefined,
+                    index: idx ? new Uint32Array(idx.array as ArrayLike<number>) : undefined,
+                    remove: m.remove,
+                  };
+                }),
+              };
+              const result = await runLodSimplifyWorker(req);
+              const byKey = new Map(result.geometries.map((g: any) => [g.key, g]));
+              meshes.forEach((m: any, i: number) => {
+                const g = byKey.get(String(i));
+                if (!g) return;
+                const geom = new THREE.BufferGeometry();
+                geom.setAttribute('position', new THREE.BufferAttribute(g.position, 3));
+                if (g.normal) geom.setAttribute('normal', new THREE.BufferAttribute(g.normal, 3));
+                if (g.uv) geom.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
+                if (g.index) geom.setIndex(new THREE.BufferAttribute(g.index, 1));
+                geom.computeBoundingSphere();
+                geom.computeBoundingBox();
+                m.obj.geometry = geom;
+              });
+              return clone;
+            };
+            const mid = await makeLod(0.45, '__lodMid');
+            const low = await makeLod(0.2, '__lodLow');
+            if (group.children.includes(model)) {
+              group.add(mid);
+              group.add(low);
+              (group.userData as any).autoLod = true;
+            }
+          } catch {
+            // ignore simplification failures
+          }
+        })();
         // fit proxy to bounds
         const box = new THREE.Box3().setFromObject(model);
         const size = new THREE.Vector3();
@@ -2537,6 +2566,21 @@ export async function mountStudio(root: HTMLElement) {
     disposeScene(ctx.scene);
     ctx.dispose();
   };
+}
+
+type LodWorkerReq = { id:number; geometries:Array<{key:string; position:Float32Array; normal?:Float32Array; uv?:Float32Array; index?:Uint32Array; remove:number;}> };
+type LodWorkerRes = { id:number; geometries:Array<{key:string; position:Float32Array; normal?:Float32Array; uv?:Float32Array; index?:Uint32Array;}>; error?:string };
+function runLodSimplifyWorker(req: LodWorkerReq): Promise<LodWorkerRes> {
+  return new Promise((resolve) => {
+    try {
+      const worker = new Worker(new URL('../../workers/lodSimplifyWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<LodWorkerRes>) => { resolve(e.data); worker.terminate(); };
+      worker.onerror = () => { resolve({ id: req.id, geometries: [], error: 'worker error' }); worker.terminate(); };
+      worker.postMessage(req);
+    } catch {
+      resolve({ id: req.id, geometries: [], error: 'worker unavailable' });
+    }
+  });
 }
 
 function safeName(name: string) {
