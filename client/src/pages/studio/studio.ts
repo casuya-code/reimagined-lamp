@@ -209,12 +209,23 @@ export async function mountStudio(root: HTMLElement) {
       gradePass = null;
     }
   }
+  const waterDepthTarget = new THREE.WebGLRenderTarget(Math.max(1, container.clientWidth || 1), Math.max(1, container.clientHeight || 1), {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    format: THREE.RGBAFormat,
+    depthBuffer: true,
+  });
+  waterDepthTarget.depthTexture = new THREE.DepthTexture(Math.max(1, container.clientWidth || 1), Math.max(1, container.clientHeight || 1));
+  waterDepthTarget.depthTexture.format = THREE.DepthFormat as any;
+  waterDepthTarget.depthTexture.type = THREE.UnsignedIntType as any;
+
   const syncComposerSize = () => {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     composer?.setSize(w, h);
     bloomPass?.setSize(w, h);
     bokehPass?.setSize(w, h);
+    waterDepthTarget.setSize(w, h);
   };
   window.addEventListener('resize', syncComposerSize);
   const environment = buildEnvironment();
@@ -1778,6 +1789,35 @@ export async function mountStudio(root: HTMLElement) {
   // expose for minimal coupling
   (window as any).__studioSampleCameraAt = sampleCameraAt;
 
+  function renderWaterDepthPass() {
+    const w = getState().water;
+    if (!w.enabled || ctx.isWebGPU) {
+      water.setDepthTexture(null, ctx.camera, new THREE.Vector2(container.clientWidth || 1, container.clientHeight || 1), false);
+      return;
+    }
+    const size = new THREE.Vector2();
+    ctx.renderer.getDrawingBufferSize(size);
+    if (waterDepthTarget.width !== size.x || waterDepthTarget.height !== size.y) {
+      waterDepthTarget.setSize(size.x, size.y);
+      if (waterDepthTarget.depthTexture) {
+        (waterDepthTarget.depthTexture as any).image = { width: size.x, height: size.y };
+        waterDepthTarget.depthTexture.needsUpdate = true;
+      }
+    }
+    const prevTarget = ctx.renderer.getRenderTarget();
+    const prevVisible = water.mesh.visible;
+    const prevShoreVisible = shorelineMesh.visible;
+    water.mesh.visible = false;
+    shorelineMesh.visible = false;
+    ctx.renderer.setRenderTarget(waterDepthTarget);
+    ctx.renderer.clear();
+    ctx.renderer.render(ctx.scene, ctx.camera);
+    ctx.renderer.setRenderTarget(prevTarget);
+    water.mesh.visible = prevVisible;
+    shorelineMesh.visible = prevShoreVisible;
+    water.setDepthTexture(waterDepthTarget.depthTexture, ctx.camera, size, true);
+  }
+
   const renderFrame = () => {
     const settings = getState().settings;
     const post = settings.post;
@@ -1788,6 +1828,7 @@ export async function mountStudio(root: HTMLElement) {
       if (bokehPass) bokehPass.enabled = !!post?.dofEnabled && postFxAllowed && !exporting;
       if (gradePass) gradePass.enabled = !!grade?.enabled && postFxAllowed;
     }
+    renderWaterDepthPass();
     const postOn = (!!(post?.bloomEnabled || post?.dofEnabled) && !exporting || !!grade?.enabled) && postFxAllowed && !!composer;
     if (postOn) {
       composer!.render();
@@ -1825,6 +1866,7 @@ export async function mountStudio(root: HTMLElement) {
     composer?.setSize(size.w, size.h);
     bloomPass?.setSize(size.w, size.h);
     bokehPass?.setSize(size.w, size.h);
+    waterDepthTarget.setSize(size.w, size.h);
     ctx.camera.aspect = size.w / size.h;
     ctx.camera.updateProjectionMatrix();
     return () => {
@@ -1833,6 +1875,7 @@ export async function mountStudio(root: HTMLElement) {
       composer?.setSize(prev.w, prev.h);
       bloomPass?.setSize(prev.w, prev.h);
       bokehPass?.setSize(prev.w, prev.h);
+      waterDepthTarget.setSize(prev.w, prev.h);
       ctx.camera.aspect = prev.aspect;
       ctx.camera.updateProjectionMatrix();
       applySettingsToScene();
@@ -2411,6 +2454,8 @@ export async function mountStudio(root: HTMLElement) {
     shorelineGeo.dispose();
     shorelineTex.dispose();
     shorelineMat.dispose();
+    waterDepthTarget.depthTexture?.dispose();
+    waterDepthTarget.dispose();
     foliageGroup.traverse((obj: any) => { if (obj.geometry) obj.geometry.dispose?.(); if (obj.material) (Array.isArray(obj.material)?obj.material:[obj.material]).forEach((m:any)=>m.dispose?.()); });
     gizmo.dispose();
     rig.controls.dispose();

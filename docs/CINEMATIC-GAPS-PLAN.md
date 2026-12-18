@@ -29,10 +29,10 @@ Implemented in the web studio so far:
 - Lip-sync markers: timed viseme cues (intensity/hold) overlay morph targets during playback/scrub.
 - Constraints (lite): parent-prop-to-joint, maintain-offset prop follow, aim-joint-at-prop, limit-joint-rotation, and IK target-prop (CCD limb solve + pole-vector control) constraints, stored in scene and applied at runtime/export frames.
 - IK/FK workflow (pragmatic complete): FK posing remains default; IK mode toggle (Alt-drag) + IK target-prop constraints with pole prop support; "Bake Pose" captures current visual IK/constraint result into a keyframe.
-- Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, plus terrain-height shoreline foam blend overlay (pragmatic; not depth-buffer shoreline simulation).
+- Water system (complete pass): animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, depth-buffer shoreline/contact foam (scene depth pass + shader soft-edge blend), plus terrain-height shoreline overlay fallback.
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: advanced IK/FK blending + multi-bone solver stacks, authored facial rig/phoneme auto-retarget libraries, true depth-buffer shoreline simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: advanced IK/FK blending + multi-bone solver stacks, authored facial rig/phoneme auto-retarget libraries, automatic mesh-simplification LOD generation, full workerized GLTF decode/import pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -51,7 +51,7 @@ Still intentionally external or future work: advanced IK/FK blending + multi-bon
 - [x] **HDRI/environment lighting** (PMREM) + background/sky controls.
 - [x] **Fog** (linear/exp) and atmospheric depth controls.
 - [x] Terrain system: heightmap/mesh terrain, painting/scatter placement hooks.
-- [x] Water: shader-lite water plane (animated normals + physical transmission/refraction + env reflections) + terrain-height shoreline foam blend overlay; true depth-buffer shoreline sim still future.
+- [x] Water (complete): animated normals + physical transmission/refraction + env reflections + depth-buffer shoreline/contact foam (scene depth texture pass) + terrain-height shoreline overlay fallback.
 - [x] Foliage/props scattering with **InstancedMesh** (grass/trees/rocks), per-instance transforms/colors.
 - [x] Post-processing stack (`EffectComposer`): bloom, tone mapping/exposure, DOF, color grade/vignette, 1D/3D LUT image support (AA still future).
 - [x] Shadow quality controls: resolution, bias (cascade/directional tuning still future).

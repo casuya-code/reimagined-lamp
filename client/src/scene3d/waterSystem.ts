@@ -73,6 +73,64 @@ export function createWaterSystem() {
     clearcoatRoughness: 0.2,
     depthWrite: false,
   });
+
+  const uniforms = {
+    uDepth: { value: null as THREE.Texture | null },
+    uCameraNear: { value: 0.1 },
+    uCameraFar: { value: 100 },
+    uResolution: { value: new THREE.Vector2(1, 1) },
+    uShoreWidth: { value: 0.45 },
+    uShoreStrength: { value: 0.35 },
+    uTime: { value: 0 },
+    uFoamColor: { value: new THREE.Color('#dff7ff') },
+    uDepthEnabled: { value: 0 },
+  };
+
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader = `
+      uniform sampler2D uDepth;
+      uniform float uCameraNear;
+      uniform float uCameraFar;
+      uniform vec2 uResolution;
+      uniform float uShoreWidth;
+      uniform float uShoreStrength;
+      uniform float uTime;
+      uniform vec3 uFoamColor;
+      uniform float uDepthEnabled;
+      float readDepthNDC(vec2 uv) {
+        float fragCoordZ = texture2D(uDepth, uv).x;
+        float viewZ = perspectiveDepthToViewZ(fragCoordZ, uCameraNear, uCameraFar);
+        return viewZToOrthographicDepth(viewZ, uCameraNear, uCameraFar);
+      }
+    ` + shader.fragmentShader;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `
+      #ifdef USE_TRANSMISSION
+      // Depth-based shoreline / soft contact foam
+      if (uDepthEnabled > 0.5) {
+        vec2 screenUv = gl_FragCoord.xy / max(uResolution, vec2(1.0));
+        float sceneDepth = readDepthNDC(screenUv);
+        float waterDepth = readDepthNDC(screenUv); // same sample; use linearized fragment depth below
+        float fragLinear = viewZToOrthographicDepth(vViewPosition.z, uCameraNear, uCameraFar);
+        // reconstruct scene linear depth properly
+        float sceneFragCoordZ = texture2D(uDepth, screenUv).x;
+        float sceneViewZ = perspectiveDepthToViewZ(sceneFragCoordZ, uCameraNear, uCameraFar);
+        float waterViewZ = vViewPosition.z; // already view-space z (negative)
+        float depthDiff = abs(waterViewZ - sceneViewZ);
+        float shore = 1.0 - smoothstep(0.0, max(0.001, uShoreWidth), depthDiff);
+        float foamN = 0.5 + 0.5 * sin((screenUv.x + screenUv.y) * 40.0 + uTime * 1.2);
+        float foam = shore * (0.45 + foamN * 0.55) * uShoreStrength;
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, uFoamColor, clamp(foam, 0.0, 0.75));
+        gl_FragColor.a = max(gl_FragColor.a, clamp(shore * uShoreStrength * 0.8, 0.0, 0.9));
+      }
+      #endif
+      #include <dithering_fragment>
+      `
+    );
+  };
+
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'WaterPlane';
   mesh.receiveShadow = true;
@@ -116,6 +174,8 @@ export function createWaterSystem() {
     foamMap.repeat.set(Math.max(1, size / 5), Math.max(1, size / 5));
     foamMat.color.set((settings as any).foamColor || '#dff7ff');
     foamMat.opacity = Math.max(0, Math.min(1, (settings as any).foam ?? 0.35)) * 0.6;
+    uniforms.uShoreStrength.value = Math.max(0, Math.min(1, (settings as any).foam ?? 0.35));
+    uniforms.uFoamColor.value.set((settings as any).foamColor || '#dff7ff');
   }
 
   function update(settings: WaterSettings, dt: number) {
@@ -125,6 +185,15 @@ export function createWaterSystem() {
     normalMap.offset.y = Math.sin(t * 0.35) * 0.015;
     foamMap.offset.x = -t * 0.02;
     foamMap.offset.y = t * 0.015;
+    uniforms.uTime.value = t;
+  }
+
+  function setDepthTexture(depthTex: THREE.DepthTexture | THREE.Texture | null, camera: THREE.PerspectiveCamera, size: THREE.Vector2, enabled: boolean) {
+    uniforms.uDepth.value = depthTex as any;
+    uniforms.uCameraNear.value = camera.near;
+    uniforms.uCameraFar.value = camera.far;
+    uniforms.uResolution.value.copy(size);
+    uniforms.uDepthEnabled.value = enabled && depthTex ? 1 : 0;
   }
 
   function dispose() {
@@ -136,5 +205,5 @@ export function createWaterSystem() {
     foamMat.dispose();
   }
 
-  return { mesh, sync, update, dispose };
+  return { mesh, sync, update, dispose, setDepthTexture, material, uniforms };
 }
