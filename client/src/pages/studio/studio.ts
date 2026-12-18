@@ -828,7 +828,10 @@ export async function mountStudio(root: HTMLElement) {
       <details class="toolbar-more">
         <summary class="btn ghost small">Panels</summary>
         <div class="toolbar-more-menu">
-          <button class="ghost small" data-action="reset-layout" title="Reset panel layout">Reset Layout</button>
+          <button class="ghost small" data-action="reset-layout" title="Reset panel layout">Reset Layout (Focus)</button>
+          <button class="ghost small" data-action="layout-animate" title="Animation workspace layout">Layout: Animate</button>
+          <button class="ghost small" data-action="layout-scene" title="Scene/world workspace layout">Layout: Scene</button>
+          <button class="ghost small" data-action="toggle-scene" title="Scene panel (environment, terrain, water, props, constraints)">Scene</button>
           <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hierarchy</button>
           <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Inspector</button>
           <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Timeline</button>
@@ -1389,6 +1392,7 @@ export async function mountStudio(root: HTMLElement) {
       const btn = topbar.querySelector<HTMLElement>(`[data-action="${action}"]`);
       if (btn) btn.classList.toggle('active', on);
     };
+    setActive('toggle-scene', !!s.scenePanelVisible);
     setActive('toggle-hierarchy', !!s.hierarchyVisible);
     setActive('toggle-inspector', !!s.inspectorVisible);
     setActive('toggle-timeline', !!s.timelineVisible);
@@ -2166,48 +2170,80 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="toggle-skin"]')?.addEventListener('click', () => setState({ weightPaintVisible: !getState().weightPaintVisible }));
   topbar.querySelector('[data-action="toggle-mat"]')?.addEventListener('click', () => {
     const el = overlay.querySelector<HTMLElement>('.material-panel');
-    if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+    if (!el) return;
+    const show = el.style.display === 'none';
+    el.style.display = show ? '' : 'none';
+    if (show) Object.assign(el.style, { top:'68px', right:'350px', left:'auto', bottom:'auto' });
   });
   topbar.querySelector('[data-action="toggle-cam"]')?.addEventListener('click', () => {
-    cameraTimelinePanel.panel.style.display = cameraTimelinePanel.panel.style.display === 'none' ? '' : 'none';
+    const show = cameraTimelinePanel.panel.style.display === 'none';
+    cameraTimelinePanel.panel.style.display = show ? '' : 'none';
+    if (show) Object.assign(cameraTimelinePanel.panel.style, { top:'68px', left:'240px', right:'auto', bottom:'auto' });
   });
   topbar.querySelector('[data-action="toggle-story"]')?.addEventListener('click', () => {
-    storyPanel.panel.style.display = storyPanel.panel.style.display === 'none' ? '' : 'none';
+    const show = storyPanel.panel.style.display === 'none';
+    storyPanel.panel.style.display = show ? '' : 'none';
+    if (show) Object.assign(storyPanel.panel.style, { top:'68px', left:'240px', right:'auto', bottom:'auto' });
   });
   topbar.querySelector('[data-action="toggle-morph"]')?.addEventListener('click', () => {
-    morphPanel.panel.style.display = morphPanel.panel.style.display === 'none' ? '' : 'none';
+    const show = morphPanel.panel.style.display === 'none';
+    morphPanel.panel.style.display = show ? '' : 'none';
+    if (show) Object.assign(morphPanel.panel.style, { top:'68px', right:'350px', left:'auto', bottom:'auto' });
     morphPanel.render();
   });
-  topbar.querySelector('[data-action="reset-layout"]')?.addEventListener('click', () => {
-    setState({
-      hierarchyVisible: false,
-      inspectorVisible: false,
-      timelineVisible: true,
-      scenePanelVisible: false,
-      nlaPanelVisible: false,
-      physicsPanelVisible: false,
-      pluginPanelVisible: false,
-      collabPanelVisible: false,
-      weightPaintVisible: false,
-    } as any);
-    const set = (el: HTMLElement | null, css: Partial<CSSStyleDeclaration>) => { if (el) Object.assign(el.style, css); };
-    set(overlay.querySelector<HTMLElement>('.hierarchy-panel'), { top:'68px', left:'10px', right:'', bottom:'', display:'none' });
-    set(overlay.querySelector<HTMLElement>('.scene-panel'), { top:'calc(68px + 39vh)', left:'10px', right:'', bottom:'', display:'none' });
-    set(overlay.querySelector<HTMLElement>('.inspector'), { top:'68px', right:'10px', left:'', bottom:'', display:'none' });
-    set(overlay.querySelector<HTMLElement>('.timeline'), { left:'10px', right:'10px', bottom:'10px', top:'', display:'' });
-    set(overlay.querySelector<HTMLElement>('.material-panel'), { display:'none', top:'', left:'', right:'', bottom:'' });
-    set(overlay.querySelector<HTMLElement>('.camera-timeline-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.story-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.morph-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.graph-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.paint-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.nla-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.physics-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.plugin-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.collab-panel'), { display:'none' });
-    set(overlay.querySelector<HTMLElement>('.weight-paint-panel'), { display:'none' });
-    toast('Layout reset (clean viewport)');
+  const placePanel = (selector: string, css: Partial<CSSStyleDeclaration>) => {
+    const el = overlay.querySelector<HTMLElement>(selector);
+    if (el) Object.assign(el.style, css);
+  };
+  const showPanel = (selector: string, show: boolean, preset?: Partial<CSSStyleDeclaration>) => {
+    const el = overlay.querySelector<HTMLElement>(selector);
+    if (!el) return;
+    el.style.display = show ? '' : 'none';
+    if (show && preset) Object.assign(el.style, preset);
+  };
+  const hideFloatingPanels = () => {
+    ['.material-panel','.camera-timeline-panel','.story-panel','.morph-panel','.graph-panel','.paint-panel','.nla-panel','.physics-panel','.plugin-panel','.collab-panel','.weight-paint-panel']
+      .forEach((sel) => showPanel(sel, false));
+  };
+  const applyLayout = (name: 'focus' | 'animate' | 'scene') => {
+    hideFloatingPanels();
+    if (name === 'focus') {
+      setState({ hierarchyVisible:false, inspectorVisible:false, timelineVisible:true, scenePanelVisible:false, nlaPanelVisible:false, physicsPanelVisible:false, pluginPanelVisible:false, collabPanelVisible:false, weightPaintVisible:false } as any);
+      placePanel('.hierarchy-panel', { top:'68px', left:'10px', right:'', bottom:'', display:'none' });
+      placePanel('.scene-panel', { top:'68px', left:'10px', right:'', bottom:'', display:'none' });
+      placePanel('.inspector', { top:'68px', right:'10px', left:'', bottom:'', display:'none' });
+      placePanel('.timeline', { left:'10px', right:'10px', bottom:'10px', top:'', display:'' });
+      toast('Layout: Focus (viewport clear)');
+      return;
+    }
+    if (name === 'animate') {
+      setState({ hierarchyVisible:true, inspectorVisible:true, timelineVisible:true, scenePanelVisible:false, nlaPanelVisible:false, physicsPanelVisible:false, pluginPanelVisible:false, collabPanelVisible:false, weightPaintVisible:false } as any);
+      placePanel('.hierarchy-panel', { top:'68px', left:'10px', right:'', bottom:'', display:'' });
+      placePanel('.scene-panel', { top:'68px', left:'10px', right:'', bottom:'', display:'none' });
+      placePanel('.inspector', { top:'68px', right:'10px', left:'', bottom:'', display:'' });
+      placePanel('.timeline', { left:'240px', right:'350px', bottom:'10px', top:'', display:'' });
+      showPanel('.camera-timeline-panel', true, { top:'68px', left:'240px', right:'', bottom:'' });
+      toast('Layout: Animate');
+      return;
+    }
+    // scene
+    setState({ hierarchyVisible:true, inspectorVisible:false, timelineVisible:false, scenePanelVisible:true, nlaPanelVisible:false, physicsPanelVisible:false, pluginPanelVisible:false, collabPanelVisible:false, weightPaintVisible:false } as any);
+    placePanel('.hierarchy-panel', { top:'68px', left:'10px', right:'', bottom:'', display:'' });
+    placePanel('.scene-panel', { top:'calc(68px + 39vh)', left:'10px', right:'', bottom:'', display:'' });
+    placePanel('.inspector', { top:'68px', right:'10px', left:'', bottom:'', display:'none' });
+    placePanel('.timeline', { left:'10px', right:'10px', bottom:'10px', top:'', display:'none' });
+    showPanel('.material-panel', true, { top:'68px', right:'10px', left:'', bottom:'' });
+    toast('Layout: Scene');
+  };
+
+  topbar.querySelector('[data-action="toggle-scene"]')?.addEventListener('click', () => {
+    const next = !getState().scenePanelVisible;
+    setState({ scenePanelVisible: next });
+    showPanel('.scene-panel', next, { top:'68px', left:'10px', right:'', bottom:'' });
   });
+  topbar.querySelector('[data-action="layout-animate"]')?.addEventListener('click', () => applyLayout('animate'));
+  topbar.querySelector('[data-action="layout-scene"]')?.addEventListener('click', () => applyLayout('scene'));
+  topbar.querySelector('[data-action="reset-layout"]')?.addEventListener('click', () => applyLayout('focus'));
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
     toast('Camera keyframe added');
