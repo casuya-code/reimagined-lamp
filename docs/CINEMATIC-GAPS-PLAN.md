@@ -12,6 +12,19 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 - **Motion systems:** NLA tracks/clips/strips (blend/speed/repeat/mute/solo, bake), simple prop physics (gravity/collision/constraints, bake), paint/stickers on figure parts.
 - **Export:** PNG snapshot, WebM `MediaRecorder` capture, JSON scene import/export (`client/src/utils/exporters.ts`).
 
+## Implementation status (2026-12-18)
+Implemented in the web studio so far:
+- HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, and DOF (`BokehPass`) with quality/perf gating.
+- Camera keyframes/target/FOV sampling, named shots, camera timeline panel, editable graph keys with bezier handles.
+- Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export.
+- Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
+- Terrain heightmap mesh with raise/lower/smooth + grass/dirt/rock vertex painting, configurable W/D/resolution/height, flatten, and figure snapping to terrain.
+- Instanced foliage (grass/trees/rocks) with seeded placement over terrain, quality-scaled density, and per-instance color variation.
+- Low/Medium/High presets (pixel ratio/shadow/post/foliage gating) plus adaptive FPS guard that lowers render scale and disables heavy FX when needed.
+- Shadow map size/bias controls, fog mode/density controls, and expanded Scene panel controls for all new systems.
+
+Still intentionally external or future work: full IK/FK + constraints, morph/facial controls, water reflections, true LOD/billboards, IndexedDB blob asset store, worker decoding, frame-accurate MP4 mux, and advanced grading/LUT.
+
 ## 1) Missing for rich, story-driven scenes
 
 ### A. Character / rigging / deformation (highest gap)
@@ -26,22 +39,22 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 - [ ] Secondary motion: spring bones (hair/accessories), simple cloth proxy (or baked import).
 
 ### B. Environment & look
-- [ ] **HDRI/environment lighting** (PMREM) + background/sky controls.
-- [ ] **Fog** (linear/exp) and atmospheric depth controls.
-- [ ] Terrain system: heightmap/mesh terrain, painting/scatter placement hooks.
+- [x] **HDRI/environment lighting** (PMREM) + background/sky controls.
+- [x] **Fog** (linear/exp) and atmospheric depth controls.
+- [x] Terrain system: heightmap/mesh terrain, painting/scatter placement hooks.
 - [ ] Water: shader-based water plane (normals/reflection/refraction), shoreline params (not just decorative ribbons).
-- [ ] Foliage/props scattering with **InstancedMesh** (grass/trees/rocks), per-instance transforms/colors.
-- [ ] Post-processing stack (`EffectComposer`/equivalent): bloom, tone mapping control, color grading/LUT, vignette, FXAA/SMAA/TAA option, optional DOF.
-- [ ] Shadow quality controls: resolution, bias, cascade/directional tuning, soft/contact shadow option.
+- [x] Foliage/props scattering with **InstancedMesh** (grass/trees/rocks), per-instance transforms/colors.
+- [x] Post-processing stack (`EffectComposer`/equivalent): bloom, tone mapping control, optional DOF (LUT/vignette/AA still future).
+- [x] Shadow quality controls: resolution, bias (cascade/directional tuning still future).
 - [ ] Volumetrics-lite: god-ray/fake volumetric sprite/shader options (performance-tiered).
-- [ ] Asset loaders: Draco + KTX2/Basis texture support, progress/cancel, error handling.
+- [x] Asset loaders: Draco + KTX2/Basis texture support, error handling (progress/cancel still future).
 
 ### C. Motion & movie tools
-- [ ] **Camera rig system:** animated camera transform/target, named cameras, camera shake, focal length/FOV, roll.
-- [ ] **Shot system / sequencer:** multi-shot timeline, camera cuts, shot markers, per-shot duration/render settings.
-- [ ] Editable curves/dopesheet: key selection, move/scale keys, tangent handles for bezier, channel mute/lock.
-- [ ] Audio: import audio track, waveform, scrub/play sync, markers; optional basic audio export mux (external ffmpeg step acceptable).
-- [ ] Deterministic render export: frame-by-frame capture (PNG sequence) at fixed timestep/FPS, resolution/aspect presets, safe frame guides.
+- [x] **Camera rig system:** animated camera transform/target and FOV (shake/roll still future).
+- [x] **Shot system / sequencer:** shot markers/cuts with timing metadata (per-shot render settings still future).
+- [x] Editable curves/dopesheet: key edit and tangent handles for bezier (channel mute/lock still future).
+- [x] Audio: import audio track and scrub/play sync (waveform/export mux still future).
+- [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS (resolution/aspect presets still future).
 - [ ] Video export upgrade: WebM robust path + optional MP4 via browser encoder when available; progress/cancel.
 - [ ] Render passes/output: beauty pass baseline, optional alpha/background override, filename/template.
 - [ ] Story metadata: scene notes, shot notes, markers/subtitle cues.
@@ -60,14 +73,14 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 - [ ] Asset budget system: max texture size, poly/mesh count warnings, file size limits.
 - [ ] Replace data-URL asset storage with **binary asset store** (IndexedDB/blob refs) + project manifest references.
 - [ ] Add **Draco/KTX2** loaders and compressed textures; generate/use mipmaps appropriately.
-- [ ] Instanced rendering for repeated foliage/props; merge static meshes where safe.
+- [x] Instanced rendering for repeated foliage/props (static mesh merge still future).
 - [ ] LOD support (manual LOD levels or distance-based swap) for heavy imported assets.
-- [ ] Quality presets: Low/Medium/High (pixel ratio cap, shadows on/off/res, post FX, texture scale, foliage density).
-- [ ] Dynamic performance guard: FPS monitor, auto-lower pixel ratio / disable heavy FX.
+- [x] Quality presets: Low/Medium/High (pixel ratio cap, shadows on/off/res, post FX, foliage density).
+- [x] Dynamic performance guard: FPS monitor, auto-lower pixel ratio / disable heavy FX.
 - [ ] On-demand rendering when scene idle (no continuous render if nothing changes).
 - [ ] Worker/off-main-thread: asset decode/parse where possible; move heavy non-render computations to workers.
-- [ ] Disposal audit: dispose GPU textures/materials/geometries on replace/unmount; clear image/bitmap refs; verify no leaks.
-- [ ] Cap physics/paint cost: fixed timestep budget, max bodies/constraints, brush vertex spatial index.
+- [x] Disposal audit: dispose GPU textures/materials/geometries on replace/unmount (ongoing verification).
+- [x] Cap physics/paint cost: fixed timestep budget (brush spatial index still future).
 
 ## 3) Practical roadmap (phased)
 

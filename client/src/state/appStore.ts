@@ -1,5 +1,5 @@
 import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser } from '../types/studio.types';
-import { defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab } from '../types/studio.types';
+import { defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain } from '../types/studio.types';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -52,6 +52,8 @@ function defaultState(): AppState {
     shots: [],
     activeShotId: null,
     audio: null,
+    terrain: defaultTerrain(),
+    foliage: [],
   };
 }
 
@@ -97,6 +99,8 @@ function snapshotState() {
     shots: s.shots,
     activeShotId: s.activeShotId,
     audio: s.audio,
+    terrain: s.terrain,
+    foliage: s.foliage,
     skin: s.skin,
     plugins: s.plugins,
   });
@@ -821,6 +825,8 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     cameraKeyframes: state.cameraKeyframes,
     shots: state.shots,
     audio: state.audio,
+    terrain: state.terrain,
+    foliage: state.foliage,
     settings: state.settings,
     selectedJoint: state.selectedJoint,
     props: state.props,
@@ -865,6 +871,9 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       fog: { ...defaultSettings().fog, ...((data.settings as any).fog || {}) },
       post: { ...defaultSettings().post, ...((data.settings as any).post || {}) },
       environment: { ...defaultSettings().environment, ...((data.settings as any).environment || {}) },
+      shadowMapSize: (data.settings as any).shadowMapSize ?? defaultSettings().shadowMapSize,
+      shadowBias: (data.settings as any).shadowBias ?? defaultSettings().shadowBias,
+      snapFigureToTerrain: (data.settings as any).snapFigureToTerrain ?? defaultSettings().snapFigureToTerrain,
     } : defaultSettings(),
     nla: data.nla ? { ...defaultNla(), ...data.nla } : defaultNla(),
     physics: data.physics ? { ...defaultPhysics(), ...data.physics } : defaultPhysics(),
@@ -874,6 +883,8 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     shots: Array.isArray((data as any).shots) ? (data as any).shots : [],
     activeShotId: null,
     audio: (data as any).audio || null,
+    terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
+    foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],
   });
   suspendHistory = false;
   history.past = [];
@@ -931,6 +942,21 @@ export function removeShot(id: string) {
 }
 export function setActiveShot(id: string | null) { setState({ activeShotId: id }); }
 export function setAudio(audio: AppState['audio']) { pushHistory(); setState({ audio, dirty: true }); }
+
+export function setTerrain(patch: Partial<AppState['terrain']>) { setState({ terrain: { ...state.terrain, ...patch }, dirty: true }); }
+export function setTerrainData(terrain: AppState['terrain']) { setState({ terrain, dirty: true }); }
+export function setFoliage(foliage: AppState['foliage']) { setState({ foliage, dirty: true }); }
+export function addFoliageSystem(kind: 'grass'|'tree'|'rock') {
+  pushHistory();
+  const id = crypto.randomUUID();
+  const preset = kind === 'grass'
+    ? { count: 300, radius: 8, scaleMin: 0.6, scaleMax: 1.2 }
+    : kind === 'tree'
+    ? { count: 40, radius: 9, scaleMin: 0.7, scaleMax: 1.4 }
+    : { count: 80, radius: 8, scaleMin: 0.4, scaleMax: 1.1 };
+  setState({ foliage: [...state.foliage, { id, kind, seed: Math.floor(Math.random()*100000), ...preset }], dirty: true });
+}
+export function removeFoliageSystem(id: string) { pushHistory(); setState({ foliage: state.foliage.filter(f => f.id !== id), dirty: true }); }
 
 export function saveDraft(camera?: { position: [number, number, number]; target: [number, number, number] }) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ projectId: state.currentProjectId, title: state.projectTitle, sceneData: toSceneData(camera), savedAt: new Date().toISOString(), serverUpdatedAt: state.lastSavedServerUpdatedAt })); } catch {}

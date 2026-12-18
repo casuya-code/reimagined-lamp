@@ -3,14 +3,18 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { setupRenderer } from '../../scene3d/rendererSetup';
 import { setupCameraRig } from '../../scene3d/cameraRig';
 import { setupLighting } from '../../scene3d/lightingRig';
 import { buildEnvironment } from '../../scene3d/environment';
+import { createTerrainSystem } from '../../scene3d/terrainSystem';
+import { buildFoliageGroup } from '../../scene3d/foliageSystem';
 import { buildFigure } from '../../scene3d/figureBuilder';
 import { startAnimationLoop, applyPropPoses, applyPose } from '../../scene3d/animationLoop';
 import { disposeScene } from '../../scene3d/sceneDispose';
@@ -35,6 +39,7 @@ import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
 import { exportCanvasPng, exportSceneGltf, recordCanvasWebm } from '../../utils/exporters';
 import { buildZip } from '../../utils/zip';
+import { ASSET_LIMITS, checkAssetSize } from '../../utils/assetLimits';
 import {
   clearDraft,
   getState,
@@ -71,6 +76,7 @@ import {
   removeShot,
   setActiveShot,
   setAudio,
+  setTerrainData,
 } from '../../state/appStore';
 import { toast } from '../../components/toast';
 import { createProject, getProject, updateProject } from '../../api/projectsApi';
@@ -94,6 +100,7 @@ export async function mountStudio(root: HTMLElement) {
   // Post-processing (WebGL only). Graceful fallback if composer fails.
   let composer: EffectComposer | null = null;
   let bloomPass: UnrealBloomPass | null = null;
+  let bokehPass: BokehPass | null = null;
   const canCompose = !ctx.isWebGPU;
   if (canCompose) {
     try {
@@ -102,9 +109,13 @@ export async function mountStudio(root: HTMLElement) {
       bloomPass = new UnrealBloomPass(new THREE.Vector2(container.clientWidth || 1, container.clientHeight || 1), 0.35, 0.4, 0.85);
       bloomPass.enabled = !!getState().settings.post.bloomEnabled;
       composer.addPass(bloomPass);
+      bokehPass = new BokehPass(ctx.scene, ctx.camera, { focus: 8, aperture: 0.00008, maxblur: 0.0035 });
+      bokehPass.enabled = !!getState().settings.post.dofEnabled;
+      composer.addPass(bokehPass);
     } catch {
       composer = null;
       bloomPass = null;
+      bokehPass = null;
     }
   }
   const syncComposerSize = () => {
@@ -112,6 +123,7 @@ export async function mountStudio(root: HTMLElement) {
     const h = container.clientHeight || window.innerHeight;
     composer?.setSize(w, h);
     bloomPass?.setSize(w, h);
+    bokehPass?.setSize(w, h);
   };
   window.addEventListener('resize', syncComposerSize);
   const environment = buildEnvironment();
@@ -121,6 +133,15 @@ export async function mountStudio(root: HTMLElement) {
   (grid.material as any).opacity = 0.35;
   grid.position.y = 0.001;
   ctx.scene.add(grid);
+
+  const terrain = createTerrainSystem();
+  ctx.scene.add(terrain.group);
+  terrain.rebuild(getState().terrain);
+  terrain.group.visible = !!getState().terrain.enabled;
+
+  let foliageGroup = new THREE.Group();
+  ctx.scene.add(foliageGroup);
+  let lastFoliageSig = '';
   const figure = buildFigure(getState().settings.figure);
   ctx.scene.add(figure.root);
   const ghostPrev = buildFigure(getState().settings.figure);
@@ -161,6 +182,10 @@ export async function mountStudio(root: HTMLElement) {
   const draco = new DRACOLoader();
   draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
   gltfLoader.setDRACOLoader(draco);
+  const ktx2 = new KTX2Loader();
+  ktx2.setTranscoderPath('https://unpkg.com/three@0.187.0/examples/jsm/libs/basis/');
+  if (!ctx.isWebGPU) ktx2.detectSupport(ctx.renderer as any);
+  gltfLoader.setKTX2Loader(ktx2);
   const modelMixers = new Map<string, THREE.AnimationMixer>();
 
   function makePropMesh(prop: SceneProp) {
@@ -270,9 +295,75 @@ export async function mountStudio(root: HTMLElement) {
     return { joint, uv: hit.uv.clone() };
   }
 
+  let terrainMode: 'off'|'raise'|'lower'|'smooth'|'paint-grass'|'paint-dirt'|'paint-rock' = 'off';
+  let terrainBrush = { size: 1.5, strength: 0.35 };
+  let terrainSculpting = false;
+  let terrainStroke: { heights: number[]; paint: number[] } | null = null;
+  window.addEventListener('studio:terrain-mode', (e: any) => { terrainMode = e.detail?.mode || 'off'; if (terrainMode === 'off') { terrainSculpting = false; rig.controls.enabled = true; } });
+  window.addEventListener('studio:terrain-brush', (e: any) => { if (e.detail?.size != null) terrainBrush.size = Number(e.detail.size); if (e.detail?.strength != null) terrainBrush.strength = Number(e.detail.strength); });
+
+  function sculptTerrainAt(clientX: number, clientY: number, commitToState: boolean) {
+    const t = getState().terrain;
+    if (!t.enabled) return;
+    const rect = ctx.renderer.domElement.getBoundingClientRect();
+    pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, ctx.camera);
+    const hits = raycaster.intersectObject(terrain.mesh, false);
+    if (!hits.length) return;
+    const local = terrain.mesh.worldToLocal(hits[0].point.clone());
+    const res = Math.max(8, Math.min(128, Math.floor(t.resolution || 64)));
+    const w = t.width || 20; const d = t.depth || 20;
+    const gx = ((local.x + w/2) / w) * res;
+    const gz = ((local.z + d/2) / d) * res;
+    const radius = (terrainBrush.size / Math.max(w,d)) * res;
+    const src = terrainStroke || t;
+    const heights = src.heights.length === (res+1)*(res+1) ? [...src.heights] : new Array((res+1)*(res+1)).fill(0);
+    const paint = src.paint.length === (res+1)*(res+1)*3 ? [...src.paint] : (() => { const a = new Array((res+1)*(res+1)*3).fill(0); for(let i=0;i<(res+1)*(res+1);i++) a[i*3]=1; return a; })();
+    for (let z=0; z<=res; z++) {
+      for (let x=0; x<=res; x++) {
+        const dx = x-gx, dz = z-gz;
+        const dist = Math.sqrt(dx*dx+dz*dz);
+        if (dist > radius) continue;
+        const fall = 1 - (dist / Math.max(radius, 0.0001));
+        const wgt = fall*fall;
+        const idx = z*(res+1)+x;
+        if (terrainMode === 'raise') heights[idx] = (heights[idx]||0) + terrainBrush.strength * 0.08 * wgt;
+        else if (terrainMode === 'lower') heights[idx] = (heights[idx]||0) - terrainBrush.strength * 0.08 * wgt;
+        else if (terrainMode === 'smooth') {
+          let sum=0,count=0;
+          for (let oz=-1;oz<=1;oz++) for (let ox=-1;ox<=1;ox++) { const nx=x+ox,nz=z+oz; if(nx>=0&&nx<=res&&nz>=0&&nz<=res){ sum+=heights[nz*(res+1)+nx]||0; count++; } }
+          const avg = sum/Math.max(1,count);
+          heights[idx] = (heights[idx]||0) + (avg - (heights[idx]||0)) * terrainBrush.strength * 0.2 * wgt;
+        } else if (terrainMode.startsWith('paint-')) {
+          const channel = terrainMode === 'paint-grass' ? 0 : terrainMode === 'paint-dirt' ? 1 : 2;
+          for (let c=0;c<3;c++) paint[idx*3+c] = (paint[idx*3+c]||0) * (1 - terrainBrush.strength*0.15*wgt);
+          paint[idx*3+channel] = (paint[idx*3+channel]||0) + terrainBrush.strength*0.25*wgt;
+          const sum = (paint[idx*3]||0)+(paint[idx*3+1]||0)+(paint[idx*3+2]||0) || 1;
+          paint[idx*3]/=sum; paint[idx*3+1]/=sum; paint[idx*3+2]/=sum;
+        }
+      }
+    }
+    terrainStroke = { heights, paint };
+    // live preview without full state churn
+    terrain.applyHeights({ ...t, heights });
+    terrain.applyPaint({ ...t, paint });
+    if (commitToState) setTerrainData({ ...t, heights, paint });
+  }
+
   ctx.renderer.domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     if ((gizmo as any).dragging) return;
+    if (terrainMode !== 'off' && getState().terrain.enabled) {
+      if (!pointerGuard.acquire('joint-drag', e.pointerId)) return;
+      pushHistory();
+      terrainSculpting = true;
+      terrainStroke = { heights: [...getState().terrain.heights], paint: [...getState().terrain.paint] };
+      rig.controls.enabled = false;
+      ctx.renderer.domElement.setPointerCapture(e.pointerId);
+      sculptTerrainAt(e.clientX, e.clientY, false);
+      e.preventDefault();
+      return;
+    }
 
     const s = getState();
     if (s.tool === 'weight-paint' && s.skin.enabled) {
@@ -378,6 +469,7 @@ export async function mountStudio(root: HTMLElement) {
   });
 
   ctx.renderer.domElement.addEventListener('pointermove', (e) => {
+    if (terrainSculpting && pointerGuard.activePointerId === e.pointerId) { sculptTerrainAt(e.clientX, e.clientY, false); return; }
     if (weightPainting && pointerGuard.activePointerId === e.pointerId) {
       const fn = (ctx.renderer.domElement as any).__weightPaintAt;
       if (fn) fn(e);
@@ -398,6 +490,17 @@ export async function mountStudio(root: HTMLElement) {
   });
 
   const finishPaint = (e: PointerEvent) => {
+    if (terrainSculpting && pointerGuard.activePointerId === e.pointerId) {
+      terrainSculpting = false;
+      if (terrainStroke) setTerrainData({ ...getState().terrain, heights: terrainStroke.heights, paint: terrainStroke.paint });
+      terrainStroke = null;
+      lastFoliageSig = ''; // allow foliage to re-sit if desired later
+      syncFoliage();
+      rig.controls.enabled = true;
+      pointerGuard.release(e.pointerId);
+      toast('Terrain updated');
+      return;
+    }
     if (weightPainting && pointerGuard.activePointerId === e.pointerId) {
       weightPainting = false;
       (ctx.renderer.domElement as any).__weightPaintAt = null;
@@ -652,6 +755,41 @@ export async function mountStudio(root: HTMLElement) {
     }
   }
 
+  let adaptiveScale = 1;
+  let perfFrames = 0;
+  let perfElapsed = 0;
+  let perfCooldown = 0;
+  let perfToastAt = 0;
+  const basePixelRatio = (q: string) => q === 'low' ? 1 : q === 'medium' ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
+  const effectivePixelRatio = (q: string) => Math.max(0.55, basePixelRatio(q) * adaptiveScale);
+  const perfFxDisabled = () => adaptiveScale < 0.7;
+  function monitorPerformance(dt: number) {
+    const s = getState().settings;
+    if (!s.adaptiveQuality || exporting) { perfFrames = 0; perfElapsed = 0; adaptiveScale = 1; return; }
+    perfFrames++;
+    perfElapsed += Math.max(0, dt);
+    if (perfElapsed < 1.5) return;
+    const fps = perfFrames / perfElapsed;
+    perfFrames = 0;
+    perfElapsed = 0;
+    perfCooldown = Math.max(0, perfCooldown - 1.5);
+    let changed = false;
+    if (fps < 42 && perfCooldown <= 0 && adaptiveScale > 0.55) {
+      adaptiveScale = Math.max(0.55, adaptiveScale - 0.15);
+      perfCooldown = 4.5;
+      changed = true;
+      const now = performance.now();
+      if (now - perfToastAt > 8000) {
+        perfToastAt = now;
+        toast(`Adaptive quality lowered render scale to ${Math.round(adaptiveScale * 100)}% (${fps.toFixed(0)} FPS)`, 'info');
+      }
+    } else if (fps > 58 && adaptiveScale < 1) {
+      adaptiveScale = Math.min(1, adaptiveScale + 0.05);
+      changed = true;
+    }
+    if (changed) applySettingsToScene();
+  }
+
   function applySettingsToScene() {
     const s = getState().settings;
     const env = s.environment;
@@ -695,25 +833,33 @@ export async function mountStudio(root: HTMLElement) {
     void syncHdri(s);
     // fog
     if (s.fog?.enabled) {
-      ctx.scene.fog = new THREE.Fog(s.fog.color || s.background, s.fog.near ?? 8, s.fog.far ?? 35);
+      if (s.fog.mode === 'exp2') ctx.scene.fog = new THREE.FogExp2(s.fog.color || s.background, s.fog.density ?? 0.02);
+      else ctx.scene.fog = new THREE.Fog(s.fog.color || s.background, s.fog.near ?? 8, s.fog.far ?? 35);
     } else {
       ctx.scene.fog = null;
     }
     // quality preset
     const q = s.quality || 'high';
-    const dpr = q === 'low' ? 1 : q === 'medium' ? Math.min(window.devicePixelRatio, 1.5) : Math.min(window.devicePixelRatio, 2);
-    ctx.renderer.setPixelRatio(dpr);
-    const shadowsOn = s.shadowsEnabled !== false && q !== 'low';
+    if (s.adaptiveQuality === false) adaptiveScale = 1;
+    ctx.renderer.setPixelRatio(effectivePixelRatio(q));
+    const shadowsOn = s.shadowsEnabled !== false && q !== 'low' && !perfFxDisabled();
     if (!exporting) grid.visible = s.gridVisible !== false;
     ctx.renderer.shadowMap.enabled = shadowsOn;
-    lighting.key.castShadow = shadowsOn;
-    if ((lighting as any).ground) (lighting as any).ground.receiveShadow = shadowsOn;
+    lighting.applyShadows(shadowsOn, q === 'high' ? (s.shadowMapSize ?? 2048) : q === 'medium' ? Math.min(1024, s.shadowMapSize ?? 1024) : 512, s.shadowBias ?? -0.0005);
     // post
+    const postOn = !!(s.post?.bloomEnabled || s.post?.dofEnabled) && q !== 'low' && !exporting && !perfFxDisabled();
     if (bloomPass) {
-      bloomPass.enabled = !!s.post?.bloomEnabled && q !== 'low' && !exporting;
+      bloomPass.enabled = !!s.post?.bloomEnabled && q !== 'low' && !exporting && !perfFxDisabled();
       bloomPass.strength = s.post?.bloomStrength ?? 0.35;
       bloomPass.radius = s.post?.bloomRadius ?? 0.4;
       bloomPass.threshold = s.post?.bloomThreshold ?? 0.85;
+    }
+    if (bokehPass) {
+      bokehPass.enabled = !!s.post?.dofEnabled && q !== 'low' && !exporting && !perfFxDisabled();
+      const u = (bokehPass as any).uniforms;
+      if (u?.focus) u.focus.value = s.post?.dofFocus ?? 8;
+      if (u?.aperture) u.aperture.value = s.post?.dofAperture ?? 0.00008;
+      if (u?.maxblur) u.maxblur.value = s.post?.dofMaxBlur ?? 0.0035;
     }
   }
 
@@ -781,6 +927,18 @@ export async function mountStudio(root: HTMLElement) {
     });
   }
 
+  function syncFigureTerrainPlacement() {
+    const s = getState();
+    if (!s.settings.snapFigureToTerrain || !s.terrain.enabled) {
+      figure.root.position.y = 0;
+      skinned.root.position.y = 0;
+      return;
+    }
+    const y = terrain.sampleHeight(0, 0, s.terrain);
+    figure.root.position.y = y;
+    skinned.root.position.y = y;
+  }
+
   function syncOnionSkins() {
     if (exporting) return;
     const s = getState();
@@ -844,6 +1002,32 @@ export async function mountStudio(root: HTMLElement) {
         mat.color.set(p.color);
       }
     }
+  }
+
+  let lastTerrainSig = '';
+  function syncTerrain() {
+    const t = getState().terrain;
+    terrain.group.visible = !!t.enabled;
+    const sig = `${t.enabled}|${t.width}|${t.depth}|${t.resolution}|${t.heightScale}|${t.heights.length}|${t.paint.length}|${t.heights[0]||0}|${t.heights[1]||0}`;
+    if (sig === lastTerrainSig) return;
+    lastTerrainSig = sig;
+    const pos = terrain.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const expected = (Math.max(8, Math.min(128, Math.floor(t.resolution||64))) + 1) ** 2;
+    if (pos.count !== expected) terrain.rebuild(t);
+    else { terrain.applyHeights(t); terrain.applyPaint(t); }
+  }
+
+  function syncFoliage() {
+    const f = getState().foliage;
+    const t = getState().terrain;
+    const q = getState().settings.quality;
+    const sig = JSON.stringify(f) + '|' + t.enabled + '|' + t.heightScale + '|' + q;
+    if (sig === lastFoliageSig) return;
+    lastFoliageSig = sig;
+    ctx.scene.remove(foliageGroup);
+    foliageGroup.traverse((obj: any) => { if (obj.geometry) obj.geometry.dispose?.(); if (obj.material) (Array.isArray(obj.material)?obj.material:[obj.material]).forEach((m:any)=>m.dispose?.()); });
+    foliageGroup = buildFoliageGroup(f, t, (x,z,tt) => terrain.sampleHeight(x,z,tt), q);
+    ctx.scene.add(foliageGroup);
   }
 
   function syncSkinnedFigure() {
@@ -938,6 +1122,9 @@ export async function mountStudio(root: HTMLElement) {
     syncGizmo();
     syncOnionSkins();
     syncSkinnedFigure();
+    syncTerrain();
+    syncFigureTerrainPlacement();
+    syncFoliage();
     // collab presence/selection broadcast (throttled by change)
     const s = getState();
     const selKey = `${s.selectedJoint || ''}|${s.selectedPropId || ''}|${s.currentTime.toFixed(2)}`;
@@ -997,8 +1184,10 @@ export async function mountStudio(root: HTMLElement) {
   (window as any).__studioSampleCameraAt = sampleCameraAt;
 
   const renderFrame = () => {
-    if (composer && bloomPass && getState().settings.post?.bloomEnabled && (getState().settings.quality !== 'low') && !exporting) {
-      composer.render();
+    const post = getState().settings.post;
+    const postOn = !!(post?.bloomEnabled || post?.dofEnabled) && getState().settings.quality !== 'low' && !exporting && !perfFxDisabled() && composer;
+    if (postOn) {
+      composer!.render();
     } else {
       ctx.renderer.render(ctx.scene, ctx.camera);
     }
@@ -1006,6 +1195,7 @@ export async function mountStudio(root: HTMLElement) {
 
   const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
     environment.update(dt);
+    monitorPerformance(dt);
     if (!getState().playing) rig.controls.update();
     // Physics simulation step (fixed timestep accumulator)
     const s = getState();
@@ -1022,6 +1212,7 @@ export async function mountStudio(root: HTMLElement) {
     syncAudio(s);
     syncSelectionRing();
     syncSkinnedFigure();
+    syncFigureTerrainPlacement();
   }, renderFrame);
 
   function getCameraSnapshot() {
@@ -1203,6 +1394,7 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector<HTMLInputElement>('[data-import-glb]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
+    if (!checkAssetSize(file, ASSET_LIMITS.model, 'GLB/GLTF import')) { (e.target as HTMLInputElement).value = ''; return; }
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const r = new FileReader();
@@ -1225,6 +1417,7 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector<HTMLInputElement>('[data-import-audio]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
+    if (!checkAssetSize(file, ASSET_LIMITS.audio, 'Audio file')) { (e.target as HTMLInputElement).value = ''; return; }
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const r = new FileReader();
@@ -1496,11 +1689,15 @@ export async function mountStudio(root: HTMLElement) {
     audioEl.pause();
     audioEl.src = '';
     window.removeEventListener('resize', syncComposerSize);
+    bokehPass?.dispose?.();
     (composer as any)?.dispose?.();
     if (hdriTex) { try { hdriTex.dispose(); } catch {} }
     pmrem.dispose();
     draco.dispose();
+    ktx2.dispose();
     paintSystem.dispose();
+    terrain.dispose();
+    foliageGroup.traverse((obj: any) => { if (obj.geometry) obj.geometry.dispose?.(); if (obj.material) (Array.isArray(obj.material)?obj.material:[obj.material]).forEach((m:any)=>m.dispose?.()); });
     gizmo.dispose();
     rig.controls.dispose();
     disposeScene(ctx.scene);

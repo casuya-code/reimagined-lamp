@@ -203,6 +203,8 @@ export interface FogSettings {
   color: string;
   near: number;
   far: number;
+  mode: 'linear' | 'exp2';
+  density: number;
 }
 
 export interface PostSettings {
@@ -210,6 +212,10 @@ export interface PostSettings {
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
+  dofEnabled: boolean;
+  dofFocus: number;
+  dofAperture: number;
+  dofMaxBlur: number;
 }
 
 export interface EnvironmentSettings {
@@ -217,6 +223,26 @@ export interface EnvironmentSettings {
   hdriEnabled: boolean;
   hdriAsBackground: boolean;
   hdriIntensity: number;
+}
+
+export interface TerrainSettings {
+  enabled: boolean;
+  width: number;
+  depth: number;
+  resolution: number;
+  heightScale: number;
+  heights: number[]; // flattened (resolution+1)^2
+  paint: number[]; // per-vertex rgba? packed as [grass,dirt,rock,...] flattened by 3 channels
+}
+
+export interface FoliageSystem {
+  id: string;
+  kind: 'grass' | 'tree' | 'rock';
+  count: number;
+  radius: number;
+  seed: number;
+  scaleMin: number;
+  scaleMax: number;
 }
 
 export interface CameraKeyframe {
@@ -258,9 +284,13 @@ export interface SceneSettings {
   exposure: number;
   gridVisible: boolean;
   shadowsEnabled: boolean;
+  shadowMapSize: number;
+  shadowBias: number;
   onionSkinEnabled: boolean;
   ikEnabled: boolean;
   autoKeyEnabled: boolean;
+  snapFigureToTerrain: boolean;
+  adaptiveQuality: boolean;
   fps: number;
   quality: QualityPreset;
   fog: FogSettings;
@@ -278,6 +308,8 @@ export interface SceneData {
   cameraKeyframes?: CameraKeyframe[];
   shots?: CameraShot[];
   audio?: AudioTrack | null;
+  terrain?: TerrainSettings;
+  foliage?: FoliageSystem[];
   settings?: SceneSettings;
   selectedJoint?: string | null;
   props?: SceneProp[];
@@ -335,6 +367,8 @@ export interface AppState {
   shots: CameraShot[];
   activeShotId: string | null;
   audio: AudioTrack | null;
+  terrain: TerrainSettings;
+  foliage: FoliageSystem[];
 }
 
 export interface ProjectSummary {
@@ -373,15 +407,27 @@ export function defaultSettings(): SceneSettings {
     exposure: 1,
     gridVisible: true,
     shadowsEnabled: true,
+    shadowMapSize: 1024,
+    shadowBias: -0.0005,
     onionSkinEnabled: false,
     ikEnabled: false,
     autoKeyEnabled: true,
+    snapFigureToTerrain: false,
+    adaptiveQuality: true,
     fps: 30,
     quality: 'high',
-    fog: { enabled: false, color: '#0b0d12', near: 8, far: 35 },
-    post: { bloomEnabled: false, bloomStrength: 0.35, bloomRadius: 0.4, bloomThreshold: 0.85 },
+    fog: { enabled: false, color: '#0b0d12', near: 8, far: 35, mode: 'linear', density: 0.02 },
+    post: { bloomEnabled: false, bloomStrength: 0.35, bloomRadius: 0.4, bloomThreshold: 0.85, dofEnabled: false, dofFocus: 8, dofAperture: 0.00008, dofMaxBlur: 0.0035 },
     environment: { hdriEnabled: false, hdriAsBackground: true, hdriIntensity: 1 },
   };
+}
+
+export function defaultTerrain(): TerrainSettings {
+  const resolution = 64;
+  const size = (resolution + 1) * (resolution + 1);
+  const paint: number[] = new Array(size * 3).fill(0);
+  for (let i = 0; i < size; i++) { paint[i * 3] = 1; paint[i * 3 + 1] = 0; paint[i * 3 + 2] = 0; } // grass default
+  return { enabled: false, width: 20, depth: 20, resolution, heightScale: 2, heights: new Array(size).fill(0), paint };
 }
 
 export function defaultNla(): NlaState {

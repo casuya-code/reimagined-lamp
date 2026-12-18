@@ -1,5 +1,6 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
+import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 
 export function mountScenePanel(root: HTMLElement) {
   const panel = document.createElement('div');
@@ -21,16 +22,32 @@ export function mountScenePanel(root: HTMLElement) {
           <option value="high">High</option>
         </select>
       </div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-adaptive-quality /> Adaptive quality (auto FPS guard)</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-limits /> Enforce joint limits</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grid /> Show grid</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-shadows /> Shadows</label>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-snap-terrain /> Snap figure to terrain</label>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Shadow size/bias</label>
+        <select data-shadow-size><option value="512">512</option><option value="1024">1024</option><option value="2048">2048</option></select>
+        <input type="number" min="-0.01" max="0.01" step="0.0001" data-shadow-bias />
+      </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-fog /> Fog</label>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Fog mode</label>
+        <select data-fog-mode><option value="linear">Linear</option><option value="exp2">Exp2</option></select>
+        <input type="number" min="0" step="0.001" data-fog-density placeholder="density" />
+      </div>
       <div class="axis-grid" style="margin-bottom:8px;">
         <label>Fog near/far</label><input type="number" min="0" step="0.5" data-fog-near /><input type="number" min="1" step="0.5" data-fog-far />
       </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-bloom /> Bloom (WebGL)</label>
       <div class="axis-grid" style="margin-bottom:8px;">
         <label>Bloom str/thr</label><input type="number" min="0" max="3" step="0.05" data-bloom-strength /><input type="number" min="0" max="1" step="0.01" data-bloom-threshold />
+      </div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-dof /> Depth of Field (WebGL)</label>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>DOF focus/blur</label><input type="number" min="0.1" max="100" step="0.1" data-dof-focus /><input type="number" min="0" max="0.02" step="0.0005" data-dof-blur />
       </div>
       <div class="muted small" style="margin:8px 0 6px;">HDRI Environment</div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-hdri-enabled /> Enable HDRI</label>
@@ -72,6 +89,39 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost" data-reset-pose>Reset Pose (Keyframe)</button>
         <button class="ghost" data-mirror-pose>Mirror Pose</button>
       </div>
+      <hr class="sep" />
+      <div class="muted small" style="margin-bottom:8px;">Terrain (sculpt & paint)</div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-terrain-enabled /> Enable terrain</label>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-terrain-mode="raise">Raise</button>
+        <button class="ghost small" data-terrain-mode="lower">Lower</button>
+        <button class="ghost small" data-terrain-mode="smooth">Smooth</button>
+        <button class="ghost small" data-terrain-mode="paint-grass">Grass</button>
+        <button class="ghost small" data-terrain-mode="paint-dirt">Dirt</button>
+        <button class="ghost small" data-terrain-mode="paint-rock">Rock</button>
+        <button class="ghost small" data-terrain-mode="off">Off</button>
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Brush size</label><input type="range" min="0.2" max="6" step="0.1" data-terrain-brush /><input type="number" min="0.2" max="6" step="0.1" data-terrain-brush-n />
+        <label>Strength</label><input type="range" min="0.01" max="1" step="0.01" data-terrain-strength /><input type="number" min="0.01" max="1" step="0.01" data-terrain-strength-n />
+      </div>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Terrain W/D</label><input type="number" min="4" max="80" step="1" data-terrain-width /><input type="number" min="4" max="80" step="1" data-terrain-depth />
+        <label>Res/Height</label><input type="number" min="16" max="128" step="8" data-terrain-res /><input type="number" min="0.1" max="10" step="0.1" data-terrain-hscale />
+      </div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-terrain-apply-size>Apply Size/Res</button>
+        <button class="ghost small" data-terrain-flatten>Flatten</button>
+      </div>
+      <div class="muted small" data-terrain-status style="margin-bottom:8px;">Terrain tool: off</div>
+      <div class="muted small" style="margin-bottom:8px;">Foliage (instanced)</div>
+      <div class="controls wrap" style="margin-bottom:8px;">
+        <button class="ghost small" data-foliage-add="grass">+Grass</button>
+        <button class="ghost small" data-foliage-add="tree">+Trees</button>
+        <button class="ghost small" data-foliage-add="rock">+Rocks</button>
+        <button class="ghost small danger-text" data-foliage-clear>Clear</button>
+      </div>
+      <div class="muted small" data-foliage-count style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Camera / Shots / Audio</div>
       <div class="controls wrap" style="margin-bottom:8px;">
@@ -118,8 +168,18 @@ export function mountScenePanel(root: HTMLElement) {
   grid.addEventListener('change', () => updateSettings({ gridVisible: grid.checked }));
   const shadows = panel.querySelector<HTMLInputElement>('[data-shadows]')!;
   shadows.addEventListener('change', () => updateSettings({ shadowsEnabled: shadows.checked }));
+  const snapTerrain = panel.querySelector<HTMLInputElement>('[data-snap-terrain]')!;
+  snapTerrain.addEventListener('change', () => updateSettings({ snapFigureToTerrain: snapTerrain.checked }));
+  const shadowSize = panel.querySelector<HTMLSelectElement>('[data-shadow-size]')!;
+  const shadowBias = panel.querySelector<HTMLInputElement>('[data-shadow-bias]')!;
+  shadowSize.addEventListener('change', () => updateSettings({ shadowMapSize: Number(shadowSize.value) }));
+  shadowBias.addEventListener('input', () => updateSettings({ shadowBias: Number(shadowBias.value) }));
   const fog = panel.querySelector<HTMLInputElement>('[data-fog]')!;
   fog.addEventListener('change', () => updateSettings({ fog: { ...getState().settings.fog, enabled: fog.checked } }));
+  const fogMode = panel.querySelector<HTMLSelectElement>('[data-fog-mode]')!;
+  const fogDensity = panel.querySelector<HTMLInputElement>('[data-fog-density]')!;
+  fogMode.addEventListener('change', () => updateSettings({ fog: { ...getState().settings.fog, mode: fogMode.value as any } }));
+  fogDensity.addEventListener('input', () => updateSettings({ fog: { ...getState().settings.fog, density: Number(fogDensity.value) } }));
   const fogNear = panel.querySelector<HTMLInputElement>('[data-fog-near]')!;
   const fogFar = panel.querySelector<HTMLInputElement>('[data-fog-far]')!;
   fogNear.addEventListener('input', () => updateSettings({ fog: { ...getState().settings.fog, near: Number(fogNear.value) } }));
@@ -130,8 +190,16 @@ export function mountScenePanel(root: HTMLElement) {
   const bloomThreshold = panel.querySelector<HTMLInputElement>('[data-bloom-threshold]')!;
   bloomStrength.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, bloomStrength: Number(bloomStrength.value) } }));
   bloomThreshold.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, bloomThreshold: Number(bloomThreshold.value) } }));
+  const dof = panel.querySelector<HTMLInputElement>('[data-dof]')!;
+  const dofFocus = panel.querySelector<HTMLInputElement>('[data-dof-focus]')!;
+  const dofBlur = panel.querySelector<HTMLInputElement>('[data-dof-blur]')!;
+  dof.addEventListener('change', () => updateSettings({ post: { ...getState().settings.post, dofEnabled: dof.checked } }));
+  dofFocus.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, dofFocus: Number(dofFocus.value) } }));
+  dofBlur.addEventListener('input', () => updateSettings({ post: { ...getState().settings.post, dofMaxBlur: Number(dofBlur.value) } }));
   const quality = panel.querySelector<HTMLSelectElement>('[data-quality]')!;
   quality.addEventListener('change', () => updateSettings({ quality: quality.value as any }));
+  const adaptiveQuality = panel.querySelector<HTMLInputElement>('[data-adaptive-quality]')!;
+  adaptiveQuality.addEventListener('change', () => updateSettings({ adaptiveQuality: adaptiveQuality.checked }));
   const hdriEnabled = panel.querySelector<HTMLInputElement>('[data-hdri-enabled]')!;
   const hdriBg = panel.querySelector<HTMLInputElement>('[data-hdri-bg]')!;
   const hdriIntensity = panel.querySelector<HTMLInputElement>('[data-hdri-intensity]')!;
@@ -144,6 +212,7 @@ export function mountScenePanel(root: HTMLElement) {
   panel.querySelector<HTMLInputElement>('[data-hdri-file]')?.addEventListener('change', async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
+    if (!checkAssetSize(file, ASSET_LIMITS.hdri, 'HDRI file')) { (e.target as HTMLInputElement).value = ''; return; }
     const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(new Error('read failed')); r.readAsDataURL(file); });
     updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: true, hdriDataUrl: dataUrl } });
     (e.target as HTMLInputElement).value = '';
@@ -154,6 +223,52 @@ export function mountScenePanel(root: HTMLElement) {
     const v = hdriUrl.value.trim();
     updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: !!v, hdriDataUrl: v || undefined } });
   });
+
+  const terrainEnabled = panel.querySelector<HTMLInputElement>('[data-terrain-enabled]')!;
+  const terrainBrush = panel.querySelector<HTMLInputElement>('[data-terrain-brush]')!;
+  const terrainBrushN = panel.querySelector<HTMLInputElement>('[data-terrain-brush-n]')!;
+  const terrainStrength = panel.querySelector<HTMLInputElement>('[data-terrain-strength]')!;
+  const terrainStrengthN = panel.querySelector<HTMLInputElement>('[data-terrain-strength-n]')!;
+  const terrainStatus = panel.querySelector<HTMLElement>('[data-terrain-status]')!;
+  const terrainWidth = panel.querySelector<HTMLInputElement>('[data-terrain-width]')!;
+  const terrainDepth = panel.querySelector<HTMLInputElement>('[data-terrain-depth]')!;
+  const terrainRes = panel.querySelector<HTMLInputElement>('[data-terrain-res]')!;
+  const terrainHScale = panel.querySelector<HTMLInputElement>('[data-terrain-hscale]')!;
+  terrainEnabled.addEventListener('change', () => setTerrain({ enabled: terrainEnabled.checked }));
+  const bindTerrain = (r: HTMLInputElement, n: HTMLInputElement, key: 'size'|'strength') => {
+    const h = (v: number) => { r.value = String(v); n.value = String(v); window.dispatchEvent(new CustomEvent('studio:terrain-brush', { detail: { [key]: v } })); };
+    r.addEventListener('input', ()=>h(Number(r.value))); n.addEventListener('input', ()=>h(Number(n.value)));
+  };
+  bindTerrain(terrainBrush, terrainBrushN, 'size');
+  bindTerrain(terrainStrength, terrainStrengthN, 'strength');
+  panel.querySelectorAll<HTMLButtonElement>('[data-terrain-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.terrainMode || 'off';
+      window.dispatchEvent(new CustomEvent('studio:terrain-mode', { detail: { mode } }));
+      terrainStatus.textContent = `Terrain tool: ${mode}`;
+    });
+  });
+  panel.querySelector('[data-terrain-apply-size]')?.addEventListener('click', () => {
+    const t = getState().terrain;
+    const resolution = Math.max(16, Math.min(128, Math.floor(Number(terrainRes.value) || t.resolution)));
+    const width = Math.max(4, Math.min(80, Number(terrainWidth.value) || t.width));
+    const depth = Math.max(4, Math.min(80, Number(terrainDepth.value) || t.depth));
+    const heightScale = Math.max(0.1, Math.min(10, Number(terrainHScale.value) || t.heightScale));
+    const size = (resolution + 1) * (resolution + 1);
+    const heights = t.heights.length === size ? t.heights : new Array(size).fill(0);
+    const paint = t.paint.length === size * 3 ? t.paint : (() => { const a = new Array(size*3).fill(0); for(let i=0;i<size;i++) a[i*3]=1; return a; })();
+    setTerrain({ width, depth, resolution, heightScale, heights, paint });
+  });
+  panel.querySelector('[data-terrain-flatten]')?.addEventListener('click', () => {
+    const t = getState().terrain;
+    const size = (Math.max(8, Math.min(128, Math.floor(t.resolution||64))) + 1) ** 2;
+    const paint = new Array(size*3).fill(0); for(let i=0;i<size;i++) paint[i*3]=1;
+    setTerrain({ heights: new Array(size).fill(0), paint });
+  });
+  panel.querySelectorAll<HTMLButtonElement>('[data-foliage-add]').forEach(btn => {
+    btn.addEventListener('click', () => addFoliageSystem((btn.dataset.foliageAdd as any) || 'grass'));
+  });
+  panel.querySelector('[data-foliage-clear]')?.addEventListener('click', () => setFoliage([]));
   const onion = panel.querySelector<HTMLInputElement>('[data-onion]')!;
   onion.addEventListener('change', () => updateSettings({ onionSkinEnabled: onion.checked }));
   const ik = panel.querySelector<HTMLInputElement>('[data-ik]')!;
@@ -254,20 +369,39 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== exposure) exposure.value = String(st.exposure);
     if (document.activeElement !== exposureN) exposureN.value = String(st.exposure);
     if (document.activeElement !== quality) quality.value = st.quality || 'high';
+    adaptiveQuality.checked = st.adaptiveQuality !== false;
     limits.checked = st.enforceJointLimits;
     grid.checked = st.gridVisible;
     shadows.checked = st.shadowsEnabled;
+    snapTerrain.checked = !!st.snapFigureToTerrain;
+    if (document.activeElement !== shadowSize) shadowSize.value = String(st.shadowMapSize ?? 1024);
+    if (document.activeElement !== shadowBias) shadowBias.value = String(st.shadowBias ?? -0.0005);
     fog.checked = !!st.fog?.enabled;
+    if (document.activeElement !== fogMode) fogMode.value = st.fog?.mode || 'linear';
+    if (document.activeElement !== fogDensity) fogDensity.value = String(st.fog?.density ?? 0.02);
     if (document.activeElement !== fogNear) fogNear.value = String(st.fog?.near ?? 8);
     if (document.activeElement !== fogFar) fogFar.value = String(st.fog?.far ?? 35);
     bloom.checked = !!st.post?.bloomEnabled;
     if (document.activeElement !== bloomStrength) bloomStrength.value = String(st.post?.bloomStrength ?? 0.35);
     if (document.activeElement !== bloomThreshold) bloomThreshold.value = String(st.post?.bloomThreshold ?? 0.85);
+    dof.checked = !!st.post?.dofEnabled;
+    if (document.activeElement !== dofFocus) dofFocus.value = String(st.post?.dofFocus ?? 8);
+    if (document.activeElement !== dofBlur) dofBlur.value = String(st.post?.dofMaxBlur ?? 0.0035);
     hdriEnabled.checked = !!st.environment?.hdriEnabled;
     hdriBg.checked = !!st.environment?.hdriAsBackground;
     if (document.activeElement !== hdriIntensity) hdriIntensity.value = String(st.environment?.hdriIntensity ?? 1);
     if (document.activeElement !== hdriIntensityN) hdriIntensityN.value = String(st.environment?.hdriIntensity ?? 1);
     if (document.activeElement !== hdriUrl) hdriUrl.value = (st.environment?.hdriDataUrl && !st.environment.hdriDataUrl.startsWith('data:')) ? st.environment.hdriDataUrl : '';
+    const t = getState().terrain;
+    terrainEnabled.checked = !!t.enabled;
+    if (document.activeElement !== terrainWidth) terrainWidth.value = String(t.width);
+    if (document.activeElement !== terrainDepth) terrainDepth.value = String(t.depth);
+    if (document.activeElement !== terrainRes) terrainRes.value = String(t.resolution);
+    if (document.activeElement !== terrainHScale) terrainHScale.value = String(t.heightScale);
+    const f = getState().foliage;
+    const total = f.reduce((n,s)=>n+(s.count||0),0);
+    const foliageCount = panel.querySelector<HTMLElement>('[data-foliage-count]');
+    if (foliageCount) foliageCount.textContent = `Foliage systems: ${f.length} (${total} instances)`;
     onion.checked = st.onionSkinEnabled;
     ik.checked = st.ikEnabled;
     autokey.checked = st.autoKeyEnabled;

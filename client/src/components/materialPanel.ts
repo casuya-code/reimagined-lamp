@@ -1,6 +1,7 @@
 import { getState, updateProp, updateSettings } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { toast } from './toast';
+import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import type { PbrMaterial } from '../types/studio.types';
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -102,6 +103,7 @@ export function mountMaterialPanel(root: HTMLElement) {
     panel.querySelector<HTMLInputElement>(sel)?.addEventListener('change', async (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file) return;
+      if (!checkAssetSize(file, ASSET_LIMITS.texture, 'Texture map')) { (e.target as HTMLInputElement).value = ''; return; }
       try {
         const url = await readFileAsDataUrl(file);
         patchMat({ [key]: url } as any);
