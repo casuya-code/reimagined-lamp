@@ -14,7 +14,7 @@
 .inspector{top:68px;right:10px;width:330px;max-height:calc(100vh - 92px);overflow:auto}
 .hierarchy-panel{top:68px;left:10px;width:220px;max-height:38vh;overflow:auto}
 .scene-panel{top:calc(68px + 39vh);left:10px;width:260px;max-height:calc(100vh - 68px - 39vh - 170px);overflow:auto}
-.timeline{left:280px;right:350px;bottom:10px;min-height:140px;max-height:230px;overflow:auto}
+.timeline{left:10px;right:10px;bottom:10px;min-height:140px;max-height:230px;overflow:auto}
 .graph-panel{z-index:6}
 .nla-panel,.physics-panel,.plugin-panel,.collab-panel,.weight-paint-panel,.material-panel,.paint-panel,.camera-timeline-panel,.story-panel,.morph-panel{z-index:12}
 

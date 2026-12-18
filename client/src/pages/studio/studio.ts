@@ -2175,10 +2175,10 @@ export async function mountStudio(root: HTMLElement) {
   });
   topbar.querySelector('[data-action="reset-layout"]')?.addEventListener('click', () => {
     setState({
-      hierarchyVisible: true,
-      inspectorVisible: true,
+      hierarchyVisible: false,
+      inspectorVisible: false,
       timelineVisible: true,
-      scenePanelVisible: true,
+      scenePanelVisible: false,
       nlaPanelVisible: false,
       physicsPanelVisible: false,
       pluginPanelVisible: false,
@@ -2186,17 +2186,22 @@ export async function mountStudio(root: HTMLElement) {
       weightPaintVisible: false,
     } as any);
     const set = (el: HTMLElement | null, css: Partial<CSSStyleDeclaration>) => { if (el) Object.assign(el.style, css); };
-    set(overlay.querySelector<HTMLElement>('.hierarchy-panel'), { top:'68px', left:'10px', right:'', bottom:'', display:'' });
-    set(overlay.querySelector<HTMLElement>('.scene-panel'), { top:'calc(68px + 39vh)', left:'10px', right:'', bottom:'', display:'' });
-    set(overlay.querySelector<HTMLElement>('.inspector'), { top:'68px', right:'10px', left:'', bottom:'', display:'' });
-    set(overlay.querySelector<HTMLElement>('.timeline'), { left:'280px', right:'350px', bottom:'10px', top:'', display:'' });
+    set(overlay.querySelector<HTMLElement>('.hierarchy-panel'), { top:'68px', left:'10px', right:'', bottom:'', display:'none' });
+    set(overlay.querySelector<HTMLElement>('.scene-panel'), { top:'calc(68px + 39vh)', left:'10px', right:'', bottom:'', display:'none' });
+    set(overlay.querySelector<HTMLElement>('.inspector'), { top:'68px', right:'10px', left:'', bottom:'', display:'none' });
+    set(overlay.querySelector<HTMLElement>('.timeline'), { left:'10px', right:'10px', bottom:'10px', top:'', display:'' });
     set(overlay.querySelector<HTMLElement>('.material-panel'), { display:'none', top:'', left:'', right:'', bottom:'' });
     set(overlay.querySelector<HTMLElement>('.camera-timeline-panel'), { display:'none' });
     set(overlay.querySelector<HTMLElement>('.story-panel'), { display:'none' });
     set(overlay.querySelector<HTMLElement>('.morph-panel'), { display:'none' });
     set(overlay.querySelector<HTMLElement>('.graph-panel'), { display:'none' });
     set(overlay.querySelector<HTMLElement>('.paint-panel'), { display:'none' });
-    toast('Layout reset');
+    set(overlay.querySelector<HTMLElement>('.nla-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.physics-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.plugin-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.collab-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.weight-paint-panel'), { display:'none' });
+    toast('Layout reset (clean viewport)');
   });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
