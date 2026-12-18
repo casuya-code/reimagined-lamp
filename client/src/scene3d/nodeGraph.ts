@@ -15,50 +15,114 @@ const transformMesh = (m: Mesh, dx=0,dy=0,dz=0,sx=1,sy=1,sz=1, ry=0): Mesh => {
   const c=Math.cos(ry), s=Math.sin(ry);
   return makeMesh(m.vertices.map(v=>{ const x=v[0]*sx, y=v[1]*sy, z=v[2]*sz; const rx=x*c+z*s; const rz=-x*s+z*c; return [rx+dx, y+dy, rz+dz] as Vec3; }), m.faces.map(f=>[...f]), JSON.parse(JSON.stringify(m.attrs||{})));
 };
-const mergeMeshes = (a?: Mesh|null, b?: Mesh|null): Mesh => {
-  const A=a?cloneMesh(a):makeMesh(); const B=b?cloneMesh(b):makeMesh();
+const cleanMesh = (m: Mesh, eps=1e-5): Mesh => {
+  const out = makeMesh([], [], JSON.parse(JSON.stringify(m.attrs||{})));
+  const map = new Map<string, number>();
+  const remap:number[] = [];
+  m.vertices.forEach((v, i) => {
+    const key = `${Math.round(v[0]/eps)}:${Math.round(v[1]/eps)}:${Math.round(v[2]/eps)}`;
+    if (map.has(key)) remap[i] = map.get(key)!;
+    else { const idx = out.vertices.length; out.vertices.push([v[0],v[1],v[2]]); map.set(key, idx); remap[i]=idx; }
+  });
+  for (const f of m.faces) {
+    const nf = Array.from(new Set(f.map(i=>remap[i]).filter((i)=>i!==undefined)));
+    if (nf.length >= 3) out.faces.push(nf);
+  }
+  // carry point-domain attrs by remap (first wins)
+  const attrs = (m.attrs||{});
+  out.attrs = { ...(out.attrs||{}) };
+  for (const [k,val] of Object.entries(attrs)) {
+    if (Array.isArray(val) && val.length === m.vertices.length) {
+      const arr:any[] = new Array(out.vertices.length).fill(undefined);
+      val.forEach((vv:any,i:number)=>{ const ni=remap[i]; if (ni!==undefined && arr[ni]===undefined) arr[ni]=vv; });
+      out.attrs![k]=arr;
+    } else out.attrs![k]=val;
+  }
+  return out;
+};
+const mergeMeshes = (a?: Mesh|null, b?: Mesh|null, op:'union'|'difference'|'intersect'='union'): Mesh => {
+  const A=a?cleanMesh(cloneMesh(a)):makeMesh(); const B=b?cleanMesh(cloneMesh(b)):makeMesh();
+  if (op === 'difference') {
+    // practical non-manifold-safe difference: keep A faces, drop faces whose centroid is inside B bbox
+    const bb = { min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity] };
+    for (const v of B.vertices) { for(let k=0;k<3;k++){ bb.min[k]=Math.min(bb.min[k],v[k]); bb.max[k]=Math.max(bb.max[k],v[k]); } }
+    const inside = (p:Vec3)=> p[0]>=bb.min[0]&&p[0]<=bb.max[0]&&p[1]>=bb.min[1]&&p[1]<=bb.max[1]&&p[2]>=bb.min[2]&&p[2]<=bb.max[2];
+    A.faces = A.faces.filter(f=>{ const c=f.reduce((acc,i)=>[acc[0]+A.vertices[i][0]/f.length,acc[1]+A.vertices[i][1]/f.length,acc[2]+A.vertices[i][2]/f.length] as Vec3,[0,0,0] as Vec3); return !inside(c); });
+    return cleanMesh(A);
+  }
+  if (op === 'intersect') {
+    const bb = { min:[Infinity,Infinity,Infinity], max:[-Infinity,-Infinity,-Infinity] };
+    for (const v of B.vertices) { for(let k=0;k<3;k++){ bb.min[k]=Math.min(bb.min[k],v[k]); bb.max[k]=Math.max(bb.max[k],v[k]); } }
+    const inside = (p:Vec3)=> p[0]>=bb.min[0]&&p[0]<=bb.max[0]&&p[1]>=bb.min[1]&&p[1]<=bb.max[1]&&p[2]>=bb.min[2]&&p[2]<=bb.max[2];
+    A.faces = A.faces.filter(f=>{ const c=f.reduce((acc,i)=>[acc[0]+A.vertices[i][0]/f.length,acc[1]+A.vertices[i][1]/f.length,acc[2]+A.vertices[i][2]/f.length] as Vec3,[0,0,0] as Vec3); return inside(c); });
+    return cleanMesh(A);
+  }
   const off=A.vertices.length;
   A.vertices.push(...B.vertices);
   A.faces.push(...B.faces.map(f=>f.map(i=>i+off)));
-  A.attrs = { ...(A.attrs||{}), ...(B.attrs||{}) };
-  return A;
+  A.attrs = { ...(A.attrs||{}) };
+  for (const [k,val] of Object.entries(B.attrs||{})) {
+    if (Array.isArray(val) && Array.isArray((A.attrs||{})[k]) && (A.attrs||{})[k].length===off && val.length===B.vertices.length) (A.attrs as any)[k]=[...(A.attrs as any)[k], ...val];
+    else if (!(A.attrs as any)[k]) (A.attrs as any)[k]=val;
+  }
+  return cleanMesh(A);
 };
-const extrudeMesh = (m: Mesh, amount=0.5): Mesh => {
-  const base = cloneMesh(m);
+const faceNormal = (m:Mesh, f:number[]):Vec3 => {
+  const a=m.vertices[f[0]], b=m.vertices[f[1]], c=m.vertices[f[2]]; if(!a||!b||!c) return [0,1,0];
+  const ab=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], ac=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+  const n=[ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]];
+  const l=Math.hypot(n[0],n[1],n[2])||1; return [n[0]/l,n[1]/l,n[2]/l];
+};
+const selectFaces = (m:Mesh, sel:any): Set<number> => {
+  const out = new Set<number>();
+  const mode = String(sel?.mode || 'all');
+  if (mode === 'index') { String(sel?.indices||'').split(',').map(s=>Number(s.trim())).filter(n=>Number.isFinite(n)).forEach(n=>{ if(n>=0&&n<m.faces.length) out.add(n); }); return out; }
+  if (mode === 'normal') {
+    const axis = String(sel?.axis||'y'); const dir = Number(sel?.dir ?? 1);
+    const idx = axis==='x'?0:axis==='z'?2:1;
+    m.faces.forEach((f,i)=>{ const n=faceNormal(m,f); if (n[idx]*dir > Number(sel?.threshold ?? 0.5)) out.add(i); });
+    return out;
+  }
+  m.faces.forEach((_,i)=>out.add(i)); return out;
+};
+const extrudeMesh = (m: Mesh, amount=0.5, selection?:any): Mesh => {
+  const base = cleanMesh(cloneMesh(m));
   if (!base.faces.length || !base.vertices.length) {
-    // extrude point cloud into vertical lines-as-points mesh
     const top = base.vertices.map(v=>[v[0], v[1]+amount, v[2]] as Vec3);
-    return makeMesh([...base.vertices, ...top], base.vertices.map((_,i)=>[i, i+base.vertices.length]));
+    return makeMesh([...base.vertices, ...top], base.vertices.map((_,i)=>[i, i+base.vertices.length]), base.attrs||{});
   }
-  const off = base.vertices.length;
-  const topVerts = base.vertices.map(v=>[v[0], v[1]+amount, v[2]] as Vec3);
-  const out = makeMesh([...base.vertices, ...topVerts], []);
-  // top faces + side faces
-  for (const f of base.faces) {
-    out.faces.push([...f]); // bottom
-    const top = f.map(i=>i+off);
-    out.faces.push([...top].reverse()); // top
-    for (let i=0;i<f.length;i++) {
-      const a=f[i], b=f[(i+1)%f.length], b2=b+off, a2=a+off;
-      out.faces.push([a,b,b2,a2]);
-    }
-  }
-  return out;
-};
-const bevelMesh = (m: Mesh, amount=0.1): Mesh => {
-  // simple vertex chamfer: move each vertex of each face toward face center, create new faces
-  const out = makeMesh([], [], JSON.parse(JSON.stringify(m.attrs||{})));
+  const sel = selectFaces(base, selection);
+  const out = makeMesh(base.vertices.map(v=>[v[0],v[1],v[2]] as Vec3), [], JSON.parse(JSON.stringify(base.attrs||{})));
   const addV = (v:Vec3)=>{ out.vertices.push(v); return out.vertices.length-1; };
-  for (const f of m.faces) {
-    if (f.length < 3) continue;
-    const pts = f.map(i=>m.vertices[i]).filter(Boolean) as Vec3[];
-    const c = pts.reduce((acc,v)=>[acc[0]+v[0]/pts.length,acc[1]+v[1]/pts.length,acc[2]+v[2]/pts.length] as Vec3, [0,0,0] as Vec3);
-    const ni = pts.map(v=> addV([v[0]+(c[0]-v[0])*amount, v[1]+(c[1]-v[1])*amount, v[2]+(c[2]-v[2])*amount] as Vec3));
-    out.faces.push(ni);
+  for (let fi=0; fi<base.faces.length; fi++) {
+    const f = base.faces[fi];
+    if (!sel.has(fi)) { out.faces.push([...f]); continue; }
+    const n = faceNormal(base,f);
+    const top = f.map(i=> addV([base.vertices[i][0]+n[0]*amount, base.vertices[i][1]+n[1]*amount, base.vertices[i][2]+n[2]*amount]));
+    out.faces.push([...top]); // cap
+    for (let i=0;i<f.length;i++) { const a=f[i], b=f[(i+1)%f.length], b2=top[(i+1)%f.length], a2=top[i]; out.faces.push([a,b,b2,a2]); }
   }
-  // if no faces, bevel points by shrinking toward origin
-  if (!m.faces.length) out.vertices = m.vertices.map(v=>[v[0]*(1-amount), v[1]*(1-amount), v[2]*(1-amount)] as Vec3);
-  return out;
+  return cleanMesh(out);
+};
+const bevelMesh = (m: Mesh, amount=0.1, selection?:any): Mesh => {
+  const base = cleanMesh(cloneMesh(m));
+  const out = makeMesh([], [], JSON.parse(JSON.stringify(base.attrs||{})));
+  const addV = (v:Vec3)=>{ out.vertices.push(v); return out.vertices.length-1; };
+  const sel = selectFaces(base, selection);
+  for (let fi=0; fi<base.faces.length; fi++) {
+    const f = base.faces[fi];
+    if (f.length < 3) continue;
+    const pts = f.map(i=>base.vertices[i]).filter(Boolean) as Vec3[];
+    const c = pts.reduce((acc,v)=>[acc[0]+v[0]/pts.length,acc[1]+v[1]/pts.length,acc[2]+v[2]/pts.length] as Vec3, [0,0,0] as Vec3);
+    if (!sel.has(fi)) { out.faces.push(pts.map(v=>addV([v[0],v[1],v[2]]))); continue; }
+    const inset = pts.map(v=> addV([v[0]+(c[0]-v[0])*amount, v[1]+(c[1]-v[1])*amount, v[2]+(c[2]-v[2])*amount] as Vec3));
+    // side strips + inset cap (simple chamfer)
+    const outer = pts.map(v=>addV([v[0],v[1],v[2]]));
+    for (let i=0;i<outer.length;i++){ const j=(i+1)%outer.length; out.faces.push([outer[i],outer[j],inset[j],inset[i]]); }
+    out.faces.push(inset);
+  }
+  if (!base.faces.length) out.vertices = base.vertices.map(v=>[v[0]*(1-amount), v[1]*(1-amount), v[2]*(1-amount)] as Vec3);
+  return cleanMesh(out);
 };
 const curveToMesh = (curvePts: any[], profilePts: any[], radius=0.2): Mesh => {
   const curve = (curvePts||[]).map((p:any)=>p.position || [0,0,0]);
@@ -448,20 +512,39 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         out.points = pts.map((pt:any)=>{ const v=Number(pt?.attrs?.[name] ?? 0)*scale; const pos=[...(pt.position||[0,0,0])]; const idx=axis==='x'?0:axis==='z'?2:1; pos[idx]=Number(pos[idx])+v; return { ...pt, position:pos }; });
         out.value = out.points.length; break;
       }
-      case 'BooleanUnion': {
+      case 'BooleanUnion':
+      case 'BooleanDifference':
+      case 'BooleanIntersect': {
+        const op = node.type === 'BooleanDifference' ? 'difference' : (node.type === 'BooleanIntersect' ? 'intersect' : 'union');
         const a = (ins.a?.kind==='mesh') ? ins.a : (Array.isArray(ins.a) ? pointsToMesh(ins.a) : (Array.isArray(ins.points)?pointsToMesh(ins.points):makeMesh()));
         const b = (ins.b?.kind==='mesh') ? ins.b : (Array.isArray(ins.b) ? pointsToMesh(ins.b) : makeMesh());
-        out.mesh = mergeMeshes(a,b); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+        out.mesh = mergeMeshes(a,b,op as any); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
       }
       case 'ExtrudeMesh': {
         const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (Array.isArray(ins.points) ? pointsToMesh(ins.points) : makeMesh());
         const amount = Number(ins.value ?? ins.amount ?? p.amount ?? 0.5);
-        out.mesh = extrudeMesh(m, amount); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+        const selection = { mode: p.selectMode || 'all', indices: p.indices || '', axis: p.axis || 'y', dir: Number(p.dir ?? 1), threshold: Number(p.threshold ?? 0.5) };
+        out.mesh = extrudeMesh(m, amount, selection); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
       }
       case 'BevelMesh': {
         const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (Array.isArray(ins.points) ? pointsToMesh(ins.points) : makeMesh());
         const amount = Number(ins.value ?? ins.amount ?? p.amount ?? 0.15);
-        out.mesh = bevelMesh(m, amount); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+        const selection = { mode: p.selectMode || 'all', indices: p.indices || '', axis: p.axis || 'y', dir: Number(p.dir ?? 1), threshold: Number(p.threshold ?? 0.5) };
+        out.mesh = bevelMesh(m, amount, selection); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+      }
+      case 'SetMeshAttribute': {
+        const m = (ins.mesh?.kind==='mesh') ? cloneMesh(ins.mesh) : (Array.isArray(ins.points)?pointsToMesh(ins.points):makeMesh());
+        const name = String(p.name || 'attr'); const domain = String(p.domain || 'point');
+        const val = Number(ins.value ?? p.value ?? 0);
+        if (domain === 'face') m.attrs = { ...(m.attrs||{}), [name]: m.faces.map(()=>val), [`${name}__domain`]: domain };
+        else m.attrs = { ...(m.attrs||{}), [name]: m.vertices.map(()=>val), [`${name}__domain`]: 'point' };
+        out.mesh = m; out.points = meshToPoints(m); out.value = val; break;
+      }
+      case 'GetMeshAttribute': {
+        const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (Array.isArray(ins.points)?pointsToMesh(ins.points):null);
+        const name = String(p.name || 'attr');
+        const arr = (m?.attrs||{})[name];
+        out.value = Array.isArray(arr) ? Number(arr[0] ?? 0) : 0; out.mesh = m || undefined; out.points = m ? meshToPoints(m) : []; break;
       }
       case 'GroupInput': {
         // inside a group, values are injected into props.__groupInputs

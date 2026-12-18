@@ -1,4 +1,4 @@
-import { addGraphEdge, addGraphNode, clearGraph, getState, removeGraphEdge, removeGraphNode, updateGraphNode } from '../state/appStore';
+import { addGraphEdge, addGraphNode, clearGraph, getState, removeGraphEdge, removeGraphNode, setState, updateGraphNode } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
 type PortType = 'float'|'vec3'|'any';
@@ -81,9 +81,13 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   Group: { ins: { value:'any' }, outs: { value:'any' } },
   GroupInput: { ins: {}, outs: { value:'any', points:'any' } },
   GroupOutput: { ins: { value:'any', points:'any' }, outs: { value:'any', points:'any' } },
-  BooleanUnion: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'any' } },
-  ExtrudeMesh: { ins: { points:'any', value:'float' }, outs: { points:'any', value:'any' } },
-  BevelMesh: { ins: { points:'any', value:'float' }, outs: { points:'any', value:'any' } },
+  BooleanUnion: { ins: { a:'any', b:'any' }, outs: { mesh:'any', points:'any', value:'any' } },
+  BooleanDifference: { ins: { a:'any', b:'any' }, outs: { mesh:'any', points:'any', value:'any' } },
+  BooleanIntersect: { ins: { a:'any', b:'any' }, outs: { mesh:'any', points:'any', value:'any' } },
+  ExtrudeMesh: { ins: { mesh:'any', amount:'float' }, outs: { mesh:'any', points:'any', value:'any' } },
+  BevelMesh: { ins: { mesh:'any', amount:'float' }, outs: { mesh:'any', points:'any', value:'any' } },
+  SetMeshAttribute: { ins: { mesh:'any', value:'float' }, outs: { mesh:'any', points:'any', value:'float' } },
+  GetMeshAttribute: { ins: { mesh:'any' }, outs: { value:'float', mesh:'any', points:'any' } },
   DistributePointsOnPath: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
   TransformPoints: { ins: { points:'any', dx:'float', dy:'float', dz:'float', ry:'float', sx:'float', sy:'float', sz:'float' }, outs: { points:'any', value:'float' } },
   JitterPoints: { ins: { points:'any', amount:'float', seed:'float' }, outs: { points:'any', value:'float' } },
@@ -117,6 +121,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-template-mesh>Mesh Ops</button>
         <button class="ghost small" data-layout>Auto Layout</button>
         <button class="ghost small" data-validate>Validate</button>
+        <button class="ghost small" data-make-group>Make Group</button>
+        <button class="ghost small" data-add-group>Add Group Node</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
       </div>
@@ -219,8 +225,10 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'MeshPlane') { props.size = 2; }
     if (type === 'TransformMesh') { props.dx=0; props.dy=0; props.dz=0; props.sx=1; props.sy=1; props.sz=1; props.ry=0; }
     if (type === 'CurveToMesh') { props.radius = 0.2; }
-    if (type === 'ExtrudeMesh') { props.amount = 0.5; }
-    if (type === 'BevelMesh') { props.amount = 0.15; }
+    if (type === 'ExtrudeMesh') { props.amount = 0.5; props.selectMode = 'all'; props.indices=''; props.axis='y'; props.dir=1; props.threshold=0.5; }
+    if (type === 'BevelMesh') { props.amount = 0.15; props.selectMode = 'all'; props.indices=''; props.axis='y'; props.dir=1; props.threshold=0.5; }
+    if (type === 'SetMeshAttribute') { props.name='attr'; props.domain='point'; props.value=1; }
+    if (type === 'GetMeshAttribute') { props.name='attr'; }
     if (type === 'Group') { props.groupId = ''; }
     if (type === 'AlignPointsToDirection') { props.dx = 0; props.dy = 0; props.dz = 1; }
     if (type === 'ResamplePoints') { props.step = 2; }
@@ -340,6 +348,22 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     status.textContent = 'Auto layout applied';
   });
   panel.querySelector('[data-clear]')?.addEventListener('click', () => { selectedNodeId = null; pendingOut = null; clearGraph(); });
+  panel.querySelector('[data-make-group]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; if (!g) return;
+    const groupId = 'grp_' + Math.random().toString(36).slice(2,8);
+    const groups = { ...(g.groups || {}) };
+    // publish sockets: use GroupInput/GroupOutput nodes if present, else wrap whole graph
+    groups[groupId] = { id: groupId, name: groupId, nodes: JSON.parse(JSON.stringify(g.nodes||[])), edges: JSON.parse(JSON.stringify(g.edges||[])), inputs:['value','points','mesh'], outputs:['value','points','mesh'] };
+    setState({ graph: { ...g, groups } as any, dirty: true } as any);
+    status.textContent = `Group saved: ${groupId} (published sockets: value/points/mesh). Use Add Group Node and set groupId.`;
+  });
+  panel.querySelector('[data-add-group]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; const ids = Object.keys((g?.groups)||{});
+    const groupId = ids[ids.length-1] || '';
+    const id = addGraphNode('Group', { groupId });
+    selectedNodeId = id;
+    status.textContent = groupId ? `Group node added (${groupId})` : 'Group node added (set groupId in Target field).';
+  });
   panel.querySelector('[data-delete]')?.addEventListener('click', () => { if (selectedNodeId) { removeGraphNode(selectedNodeId); selectedNodeId = null; } });
   panel.querySelector('[data-apply-props]')?.addEventListener('click', () => {
     if (!selectedNodeId) return;
@@ -405,8 +429,11 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (n.type === 'Mix' && constValInput.value!=='') p.t = Number(constValInput.value);
     if ((n.type === 'MeshCube' || n.type === 'MeshPlane' || n.type === 'CurveToMesh') && radiusValInput.value!=='') { if (n.type==='CurveToMesh') p.radius = Number(radiusValInput.value); else p.size = Number(radiusValInput.value); }
     if ((n.type === 'ExtrudeMesh' || n.type === 'BevelMesh') && constValInput.value!=='') p.amount = Number(constValInput.value);
+    if ((n.type === 'ExtrudeMesh' || n.type === 'BevelMesh')) { if (targetInput.value!=='') p.selectMode = targetInput.value; if (propNameInput.value!=='') p.indices = propNameInput.value; }
     if (n.type === 'TransformMesh') { if (constValInput.value!=='') p.dx = Number(constValInput.value); if (bValInput.value!=='') p.dy = Number(bValInput.value); if (seedValInput.value!=='') p.dz = Number(seedValInput.value); if (radiusValInput.value!=='') p.ry = Number(radiusValInput.value); }
     if (n.type === 'Group' && targetInput.value!=='') p.groupId = targetInput.value;
+    if (n.type === 'SetMeshAttribute') { if (propNameInput.value!=='') p.name = propNameInput.value; if (targetInput.value!=='') p.domain = targetInput.value; if (constValInput.value!=='') p.value = Number(constValInput.value); }
+    if (n.type === 'GetMeshAttribute') { if (propNameInput.value!=='') p.name = propNameInput.value; }
     updateGraphNode(selectedNodeId, { props: p }, { history: true });
   });
 
@@ -637,8 +664,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection' || sel.type === 'TransformMesh') v = sel.props?.dy;
       bValInput.value = String(v ?? 0);
     }
-    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || sel.props?.axis || sel.props?.groupId || '';
-    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || sel.props?.name || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : (sel?.type==='Saw' ? String(sel.props?.period ?? 1) : (sel?.type==='Noise1D'||sel?.type==='AbsSine' ? String(sel.props?.frequency ?? 1) : (sel?.type==='PingPong' ? String(sel.props?.length ?? 1) : '')))))));
+    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || sel.props?.axis || sel.props?.groupId || sel.props?.selectMode || sel.props?.domain || '';
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || sel.props?.name || sel.props?.indices || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : (sel?.type==='Saw' ? String(sel.props?.period ?? 1) : (sel?.type==='Noise1D'||sel?.type==='AbsSine' ? String(sel.props?.frequency ?? 1) : (sel?.type==='PingPong' ? String(sel.props?.length ?? 1) : '')))))));
     if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? sel.props?.step ?? (sel.type==='RandomRotatePoints' ? (sel.props?.amount ?? '') : ''));
     if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? sel.props?.ry ?? sel.props?.size ?? '');
     if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? sel.props?.dz ?? '');
