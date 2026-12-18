@@ -1,4 +1,4 @@
-import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint } from '../state/appStore';
+import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater, addConstraint, removeConstraint, updateConstraint } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
 import { putAssetFile } from '../utils/assetStore';
@@ -196,6 +196,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-constraint-offset>Maintain Offset</button>
         <button class="ghost small" data-constraint-limit>Limit Joint Rot</button>
         <button class="ghost small" data-constraint-ik>IK Target (Limb)</button>
+        <button class="ghost small" data-constraint-ik-pole>Set IK Pole</button>
       </div>
       <div data-constraint-list style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;"></div>
       <hr class="sep" />
@@ -426,6 +427,14 @@ export function mountScenePanel(root: HTMLElement) {
     if (!s.selectedPropId || !s.selectedJoint || !supported.includes(s.selectedJoint)) { alert('Select an end-effector joint (handL/handR/footL/footR) and a target prop.'); return; }
     addConstraint({ type: 'ik-target-prop', enabled: true, propId: s.selectedPropId, joint: s.selectedJoint, influence: 1 });
   });
+  panel.querySelector('[data-constraint-ik-pole]')?.addEventListener('click', () => {
+    const s = getState();
+    const supported = ['handL','handR','footL','footR'];
+    if (!s.selectedPropId || !s.selectedJoint || !supported.includes(s.selectedJoint)) { alert('Select an end-effector joint (handL/handR/footL/footR) and a pole prop.'); return; }
+    const existing = [...(s.constraints || [])].reverse().find((c) => c.type === 'ik-target-prop' && c.joint === s.selectedJoint);
+    if (!existing) { alert('Add an IK Target constraint for this joint first.'); return; }
+    updateConstraint(existing.id, { polePropId: s.selectedPropId });
+  });
   const waterEnabled = panel.querySelector<HTMLInputElement>('[data-water-enabled]')!;
   const waterColor = panel.querySelector<HTMLInputElement>('[data-water-color]')!;
   const waterLevel = panel.querySelector<HTMLInputElement>('[data-water-level]')!;
@@ -635,7 +644,7 @@ export function mountScenePanel(root: HTMLElement) {
         c.type === 'parent-prop-to-joint' ? `Parent prop → ${c.joint || '?'}` :
         c.type === 'aim-joint-at-prop' ? `Aim ${c.joint || '?'} → prop` :
         c.type === 'maintain-offset-prop' ? `Offset prop → ${c.joint || '?'}` :
-        c.type === 'ik-target-prop' ? `IK ${c.joint || '?'} → prop` :
+        c.type === 'ik-target-prop' ? `IK ${c.joint || '?'} → prop${c.polePropId ? ' (pole)' : ''}` :
         `Limit ${c.joint || '?'} rot`;
       row.innerHTML = `<span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;">${label}</span><button class="ghost small" data-del>x</button>`;
       row.querySelector('[data-del]')?.addEventListener('click', () => removeConstraint(c.id));

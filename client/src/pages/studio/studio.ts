@@ -83,6 +83,7 @@ import {
   setActiveShot,
   setAudio,
   setTerrainData,
+  bakePoseKeyframe,
 } from '../../state/appStore';
 import { toast } from '../../components/toast';
 import { createProject, getProject, updateProject } from '../../api/projectsApi';
@@ -707,6 +708,7 @@ export async function mountStudio(root: HTMLElement) {
       <div class="toolbar-group">
         <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">CamK</button>
         <button class="ghost small" data-action="add-shot" title="Save current camera/time as shot">Shot+</button>
+        <button class="ghost small" data-action="bake-pose" title="Bake current visual pose (including IK constraints) into a keyframe">Bake Pose</button>
         <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
         <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
         <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
@@ -1480,7 +1482,7 @@ export async function mountStudio(root: HTMLElement) {
         obj.getWorldPosition(target);
         const influence = Math.max(0, Math.min(1, c.influence ?? 1));
         // Simple CCD: rotate chain joints (excluding end effector) so end effector approaches target.
-        for (let iter = 0; iter < 5; iter++) {
+        for (let iter = 0; iter < 6; iter++) {
           for (let i = chain.length - 2; i >= 0; i--) {
             const jointPivot = figure.pivots[chain[i]];
             const endPivot = figure.pivots[chain[chain.length - 1]];
@@ -1502,6 +1504,43 @@ export async function mountStudio(root: HTMLElement) {
             const local = parentWorld.invert().multiply(newWorld);
             jointPivot.quaternion.copy(local);
             jointPivot.updateMatrixWorld(true);
+          }
+        }
+
+        // Pole vector: rotate the base joint around root->end axis so the mid joint points toward pole prop.
+        if (c.polePropId) {
+          const poleObj = propObjects.get(c.polePropId);
+          const rootPivot = figure.pivots[chain[0]];
+          const midPivot = figure.pivots[chain[Math.min(1, chain.length - 2)]];
+          const endPivot = figure.pivots[chain[chain.length - 1]];
+          if (poleObj && rootPivot && midPivot && endPivot) {
+            const rootPos = new THREE.Vector3(); rootPivot.getWorldPosition(rootPos);
+            const midPos = new THREE.Vector3(); midPivot.getWorldPosition(midPos);
+            const endPos = new THREE.Vector3(); endPivot.getWorldPosition(endPos);
+            const polePos = new THREE.Vector3(); poleObj.getWorldPosition(polePos);
+            const axis = endPos.clone().sub(rootPos);
+            if (axis.lengthSq() > 1e-6) {
+              axis.normalize();
+              const proj = (v: THREE.Vector3) => v.clone().sub(axis.clone().multiplyScalar(v.dot(axis)));
+              const cur = proj(midPos.clone().sub(rootPos));
+              const desired = proj(polePos.clone().sub(rootPos));
+              if (cur.lengthSq() > 1e-6 && desired.lengthSq() > 1e-6) {
+                cur.normalize(); desired.normalize();
+                const cross = new THREE.Vector3().crossVectors(cur, desired);
+                const dot = THREE.MathUtils.clamp(cur.dot(desired), -1, 1);
+                let angle = Math.atan2(cross.dot(axis), dot);
+                angle = THREE.MathUtils.clamp(angle, -1.2, 1.2) * Math.max(0, Math.min(1, influence));
+                const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+                const parentWorld = new THREE.Quaternion();
+                rootPivot.parent?.getWorldQuaternion(parentWorld);
+                const worldQ = new THREE.Quaternion();
+                rootPivot.getWorldQuaternion(worldQ);
+                const newWorld = q.multiply(worldQ);
+                const local = parentWorld.invert().multiply(newWorld);
+                rootPivot.quaternion.copy(local);
+                rootPivot.updateMatrixWorld(true);
+              }
+            }
           }
         }
       }
@@ -1889,6 +1928,14 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="add-shot"]')?.addEventListener('click', () => {
     addShot(`Shot ${getState().shots.length + 1}`);
     toast('Shot saved (camera/time marker)');
+  });
+  topbar.querySelector('[data-action="bake-pose"]')?.addEventListener('click', () => {
+    const joints: any = {};
+    for (const [name, pivot] of Object.entries(figure.pivots)) {
+      joints[name] = { x: pivot.rotation.x, y: pivot.rotation.y, z: pivot.rotation.z };
+    }
+    bakePoseKeyframe(joints, getState().currentTime);
+    toast('Pose baked to keyframe (IK/constraints included)');
   });
   topbar.querySelector('[data-action="export-png"]')?.addEventListener('click', () => {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };

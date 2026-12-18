@@ -1,4 +1,4 @@
-import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, LipSyncCue, MorphState } from '../types/studio.types';
+import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, LipSyncCue, MorphState, JointRotation } from '../types/studio.types';
 import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
 import { deleteDraftRecord, loadDraftRecord, saveDraftRecord } from '../utils/assetStore';
 import * as THREE from 'three';
@@ -502,6 +502,18 @@ export function captureKeyframe(time = state.currentTime) {
   const existing = next.find((k) => Math.abs(k.time - t) < 0.001);
   if (existing) { existing.joints = pose; existing.props = props; existing.time = t; }
   else next.push({ id: crypto.randomUUID(), time: t, joints: pose, props });
+  setState({ keyframes: next.sort((a, b) => a.time - b.time), dirty: true, currentTime: t });
+}
+
+export function bakePoseKeyframe(joints: Record<string, JointRotation>, time = state.currentTime) {
+  pushHistory();
+  const t = clampTime(time);
+  const next = state.keyframes.map((k) => ({ ...k, joints: cloneJoints(k.joints), props: cloneProps(k.props), morph: k.morph ? { ...k.morph } : undefined }));
+  const props = samplePropsAt(t);
+  const morph = sampleMorphAt(t);
+  const existing = next.find((k) => Math.abs(k.time - t) < 0.001);
+  if (existing) { existing.joints = cloneJoints(joints); existing.props = props; existing.morph = morph; existing.time = t; }
+  else next.push({ id: crypto.randomUUID(), time: t, joints: cloneJoints(joints), props, morph });
   setState({ keyframes: next.sort((a, b) => a.time - b.time), dirty: true, currentTime: t });
 }
 

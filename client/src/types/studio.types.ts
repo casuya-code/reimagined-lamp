@@ -352,6 +352,7 @@ export interface SceneConstraint {
   enabled: boolean;
   joint?: string;
   propId?: string;
+  polePropId?: string; // for ik-target-prop pole vector
   offset?: [number, number, number]; // world/local offset
   min?: [number, number, number]; // radians for limit-joint-rotation
   max?: [number, number, number]; // radians for limit-joint-rotation
