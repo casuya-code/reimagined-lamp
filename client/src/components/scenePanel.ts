@@ -174,6 +174,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-terrain-mode="paint-dirt">Dirt</button>
         <button class="ghost small" data-terrain-mode="paint-rock">Rock</button>
         <button class="ghost small" data-terrain-mode="off">Off</button>
+        <button class="ghost small" data-terrain-auto>Auto Texture</button>
       </div>
       <div class="axis-grid" style="margin-bottom:8px;">
         <label>Brush size</label><input type="range" min="0.2" max="6" step="0.1" data-terrain-brush /><input type="number" min="0.2" max="6" step="0.1" data-terrain-brush-n />
@@ -463,6 +464,10 @@ export function mountScenePanel(root: HTMLElement) {
       window.dispatchEvent(new CustomEvent('studio:terrain-mode', { detail: { mode } }));
       terrainStatus.textContent = `Terrain tool: ${mode}`;
     });
+  });
+  panel.querySelector('[data-terrain-auto]')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('studio:terrain-auto-texture'));
+    terrainStatus.textContent = 'Terrain: auto-textured by height/slope';
   });
   panel.querySelector('[data-terrain-apply-size]')?.addEventListener('click', () => {
     const t = getState().terrain;

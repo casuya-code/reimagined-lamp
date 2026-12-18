@@ -638,8 +638,34 @@ export async function mountStudio(root: HTMLElement) {
   let terrainFlattenTarget = 0;
   const onTerrainMode = (e: any) => { terrainMode = e.detail?.mode || 'off'; if (terrainMode === 'off') { terrainSculpting = false; rig.controls.enabled = true; } };
   const onTerrainBrush = (e: any) => { if (e.detail?.size != null) terrainBrush.size = Number(e.detail.size); if (e.detail?.strength != null) terrainBrush.strength = Number(e.detail.strength); };
+  const onTerrainAutoTexture = () => {
+    const t = getState().terrain;
+    if (!t.enabled) return;
+    pushHistory();
+    const res = Math.max(8, Math.min(128, Math.floor(t.resolution || 64)));
+    const heights = t.heights.length === (res+1)*(res+1) ? [...t.heights] : new Array((res+1)*(res+1)).fill(0);
+    const paint = new Array((res+1)*(res+1)*3).fill(0);
+    for (let z=0; z<=res; z++) {
+      for (let x=0; x<=res; x++) {
+        const i = z*(res+1)+x;
+        const h = heights[i] || 0;
+        const hx1 = heights[z*(res+1)+Math.min(res,x+1)] || 0;
+        const hx0 = heights[z*(res+1)+Math.max(0,x-1)] || 0;
+        const hz1 = heights[Math.min(res,z+1)*(res+1)+x] || 0;
+        const hz0 = heights[Math.max(0,z-1)*(res+1)+x] || 0;
+        const slope = Math.min(1, Math.abs(hx1-hx0) + Math.abs(hz1-hz0));
+        let grass = 1, dirt = 0, rock = 0;
+        if (slope > 0.35) { rock = Math.min(1, (slope-0.35)*2); grass = 1-rock; }
+        if (h < 0.05) { dirt = Math.max(dirt, 0.6); grass = Math.max(0, 1-dirt-rock); }
+        const sum = grass+dirt+rock || 1;
+        paint[i*3]=grass/sum; paint[i*3+1]=dirt/sum; paint[i*3+2]=rock/sum;
+      }
+    }
+    setTerrainData({ ...t, paint });
+  };
   window.addEventListener('studio:terrain-mode', onTerrainMode);
   window.addEventListener('studio:terrain-brush', onTerrainBrush);
+  window.addEventListener('studio:terrain-auto-texture', onTerrainAutoTexture);
 
   function sculptTerrainAt(clientX: number, clientY: number, commitToState: boolean) {
     const t = getState().terrain;
@@ -3477,6 +3503,7 @@ export async function mountStudio(root: HTMLElement) {
     document.removeEventListener('click', onDocumentClick);
     window.removeEventListener('studio:terrain-mode', onTerrainMode as EventListener);
     window.removeEventListener('studio:terrain-brush', onTerrainBrush as EventListener);
+    window.removeEventListener('studio:terrain-auto-texture', onTerrainAutoTexture as EventListener);
     window.clearInterval(draftTimer);
     window.clearInterval(serverAutosave);
     try { collabPanel.disconnect(); } catch {}
