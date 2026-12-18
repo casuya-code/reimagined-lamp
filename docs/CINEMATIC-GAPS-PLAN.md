@@ -30,9 +30,9 @@ Implemented in the web studio so far:
 - Constraints (lite): parent-prop-to-joint, maintain-offset prop follow, aim-joint-at-prop, limit-joint-rotation, and IK target-prop (CCD limb solve + pole-vector control) constraints, stored in scene and applied at runtime/export frames.
 - IK/FK workflow (pragmatic complete): FK posing remains default; IK mode toggle (Alt-drag) + IK target-prop constraints with pole prop support and FK/IK blend influence; multi-constraint stack order; "Bake Pose" captures current visual IK/constraint result into a keyframe.
 - Water system (complete pass): animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, depth-buffer shoreline/contact foam (scene depth pass + shader soft-edge blend), plus terrain-height shoreline overlay fallback.
-- LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
+- LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), automatic simplified-mesh LOD generation for imported models (mid/low via `SimplifyModifier`, skinned/morph meshes preserved), and distance-based LOD switching with proxy fallback.
 
-Still intentionally external or future work: authored facial rig/phoneme auto-retarget libraries, automatic mesh-simplification LOD generation, full workerized GLTF decode/import pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: authored facial rig/phoneme auto-retarget libraries, full workerized GLTF decode/import pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -84,7 +84,7 @@ Still intentionally external or future work: authored facial rig/phoneme auto-re
 - [x] Replace data-URL asset storage with **binary asset store** (IndexedDB/blob refs) + project manifest references (local refs; export/server save inlined for portability).
 - [ ] Add **Draco/KTX2** loaders and compressed textures; generate/use mipmaps appropriately.
 - [x] Instanced rendering for repeated foliage/props (static mesh merge still future).
-- [x] LOD support (pragmatic distance-based proxy swap for imported model props; camera-facing billboard foliage mode).
+- [x] LOD support (pragmatic): auto simplified-mesh generation + distance-based LOD switching for imported model props, proxy fallback, and camera-facing billboard foliage mode.
 - [x] Quality presets: Low/Medium/High (pixel ratio cap, shadows on/off/res, post FX, foliage density).
 - [x] Dynamic performance guard: FPS monitor, auto-lower pixel ratio / disable heavy FX.
 - [ ] On-demand rendering when scene idle (no continuous render if nothing changes).

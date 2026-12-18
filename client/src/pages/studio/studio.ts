@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { SimplifyModifier } from 'three/examples/jsm/modifiers/SimplifyModifier.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -373,6 +374,42 @@ export async function mountStudio(root: HTMLElement) {
         model.name = '__lodDetail';
         model.traverse((obj: any) => { if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; } });
         group.add(model);
+
+        // Auto-generate simplified LOD meshes (pragmatic, non-destructive).
+        try {
+          const modifier = new SimplifyModifier();
+          const makeLod = (ratio: number, name: string) => {
+            const clone = model.clone(true);
+            clone.name = name;
+            clone.visible = false;
+            clone.traverse((obj: any) => {
+              if (!obj.isMesh || !obj.geometry) return;
+              if (obj.isSkinnedMesh) return; // avoid breaking skinning
+              if (obj.morphTargetInfluences?.length) return; // avoid breaking morphs
+              const geom = obj.geometry as THREE.BufferGeometry;
+              // SimplifyModifier needs non-indexed or indexed geometry; ensure position attribute exists.
+              const pos = geom.getAttribute('position');
+              if (!pos || pos.count < 30) return;
+              const target = Math.max(12, Math.floor(pos.count * ratio));
+              if (target >= pos.count) return;
+              try {
+                const simplified = modifier.modify(geom, Math.max(0, pos.count - target));
+                obj.geometry = simplified;
+              } catch {
+                // keep original geometry for this mesh
+              }
+            });
+            return clone;
+          };
+          const mid = makeLod(0.45, '__lodMid');
+          const low = makeLod(0.2, '__lodLow');
+          group.add(mid);
+          group.add(low);
+          (group.userData as any).autoLod = true;
+        } catch {
+          // ignore simplification failures
+        }
+
         // fit proxy to bounds
         const box = new THREE.Box3().setFromObject(model);
         const size = new THREE.Vector3();
@@ -1453,21 +1490,46 @@ export async function mountStudio(root: HTMLElement) {
   function syncPropLods() {
     const camPos = ctx.camera.position;
     for (const obj of propObjects.values()) {
-      const lodDistance = Number((obj as any).userData?.lodDistance || 0);
       const proxy = obj.children.find((c: any) => c.userData?.isLodProxy) as THREE.Object3D | undefined;
       if (!proxy) continue;
-      const detail = obj.children.filter((c: any) => !c.userData?.isLodProxy);
-      if (!(lodDistance > 0)) {
+      const detail = obj.children.find((c: any) => c.name === '__lodDetail') as THREE.Object3D | undefined;
+      const mid = obj.children.find((c: any) => c.name === '__lodMid') as THREE.Object3D | undefined;
+      const low = obj.children.find((c: any) => c.name === '__lodLow') as THREE.Object3D | undefined;
+      const others = obj.children.filter((c: any) => !c.userData?.isLodProxy && !['__lodDetail','__lodMid','__lodLow'].includes(c.name));
+
+      const manual = Number((obj as any).userData?.lodDistance || 0);
+      const auto = !!(obj as any).userData?.autoLod && (mid || low);
+      if (!manual && !auto) {
         proxy.visible = false;
-        detail.forEach((c) => { c.visible = true; });
+        if (detail) detail.visible = true;
+        if (mid) mid.visible = false;
+        if (low) low.visible = false;
+        others.forEach((c) => { c.visible = true; });
         continue;
       }
+
+      // Base distance from object size; manual distance overrides base.
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = new THREE.Vector3(); box.getSize(size);
+      const radius = Math.max(0.5, size.length() * 0.35);
+      const d1 = manual > 0 ? manual : radius * 8;
+      const d2 = d1 * 1.8;
+      const d3 = d1 * 3.0;
+
       const worldPos = new THREE.Vector3();
       obj.getWorldPosition(worldPos);
       const dist = camPos.distanceTo(worldPos);
-      const useProxy = dist > lodDistance;
+
+      const useProxy = dist > d3;
+      const useLow = !useProxy && dist > d2 && !!low;
+      const useMid = !useProxy && !useLow && dist > d1 && !!mid;
+      const useDetail = !useProxy && !useLow && !useMid;
+
       proxy.visible = useProxy;
-      detail.forEach((c) => { c.visible = !useProxy; });
+      if (detail) detail.visible = useDetail;
+      if (mid) mid.visible = useMid;
+      if (low) low.visible = useLow;
+      others.forEach((c) => { c.visible = useDetail; });
     }
   }
 
