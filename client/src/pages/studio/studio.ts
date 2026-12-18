@@ -2639,6 +2639,11 @@ export async function mountStudio(root: HTMLElement) {
           for (let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); const p=curve.getPointAt(Math.max(0,Math.min(1,t))); instances.push({ id:`pg-${propId}-${i}`, position:[p.x,p.y,p.z], rotation:[0,0,0], scale:[1,1,1], visible:true }); }
           setPropInstances(propId, instances, true);
         },
+        setInstances: (propId: string, instances: any[]) => {
+          const key = `pts:${propId}:${instances.length}:${JSON.stringify(instances[0]?.position||[])}`;
+          if ((window as any).__ngGeomKey2 === key) return; (window as any).__ngGeomKey2 = key;
+          setPropInstances(propId, instances, true);
+        },
       } as any);
     }
     applySceneConstraints();

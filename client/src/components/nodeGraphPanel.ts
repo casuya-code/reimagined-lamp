@@ -45,6 +45,9 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   SetPropPositionY: { ins: { value:'float' }, outs: { value:'float' } },
   SetPropRotationY: { ins: { value:'float' }, outs: { value:'float' } },
   SetPropScaleUniform: { ins: { value:'float' }, outs: { value:'float' } },
+  SetPropRotation: { ins: { x:'float', y:'float', z:'float' }, outs: { value:'float' } },
+  SetPropScale: { ins: { x:'float', y:'float', z:'float' }, outs: { value:'float' } },
+  FollowPath: { ins: { t:'float' }, outs: { value:'float' } },
   SetPropVisible: { ins: { value:'float' }, outs: { value:'float' } },
   SetMaterialRoughness: { ins: { value:'float' }, outs: { value:'float' } },
   SetMaterialMetalness: { ins: { value:'float' }, outs: { value:'float' } },
@@ -52,6 +55,15 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   ScatterInstances: { ins: { count:'float', radius:'float', seed:'float' }, outs: { value:'float' } },
   GridInstances: { ins: { nx:'float', ny:'float', nz:'float', spacing:'float' }, outs: { value:'float' } },
   DistributeOnPathInstances: { ins: { count:'float' }, outs: { value:'float' } },
+  GridPoints: { ins: { nx:'float', ny:'float', nz:'float', spacing:'float' }, outs: { points:'any', value:'float' } },
+  ScatterPoints: { ins: { count:'float', radius:'float', seed:'float' }, outs: { points:'any', value:'float' } },
+  LinePoints: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
+  MergePoints: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'float' } },
+  DistributePointsOnPath: { ins: { count:'float' }, outs: { points:'any', value:'float' } },
+  TransformPoints: { ins: { points:'any', dx:'float', dy:'float', dz:'float', ry:'float', sx:'float', sy:'float', sz:'float' }, outs: { points:'any', value:'float' } },
+  JitterPoints: { ins: { points:'any', amount:'float', seed:'float' }, outs: { points:'any', value:'float' } },
+  RandomScalePoints: { ins: { points:'any', min:'float', max:'float', seed:'float' }, outs: { points:'any', value:'float' } },
+  InstanceOnPoints: { ins: { points:'any' }, outs: { value:'float' } },
 };
 function portType(nodeType:string, port:string, dir:'in'|'out'): PortType {
   const def = NODE_PORTS[nodeType] || { ins:{in:'any'}, outs:{out:'any'} };
@@ -74,6 +86,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-copy>Copy</button>
         <button class="ghost small" data-paste>Paste</button>
         <button class="ghost small" data-template-geom>Geom Template</button>
+        <button class="ghost small" data-template-geoanim>Geo+Anim</button>
         <button class="ghost small" data-layout>Auto Layout</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
@@ -155,7 +168,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
   const addNodeOfType = (type: string) => {
     const props: any = {};
     if (type === 'Constant') props.value = 1;
-    if (type === 'SetPropPositionY' || type === 'SetPropPosition' || type === 'SetPropRotationY' || type === 'SetPropScaleUniform' || type === 'SetPropVisible') props.propId = getState().selectedPropId || '';
+    if (type === 'SetPropPositionY' || type === 'SetPropPosition' || type === 'SetPropRotationY' || type === 'SetPropScaleUniform' || type === 'SetPropVisible' || type === 'SetPropRotation' || type === 'SetPropScale' || type === 'FollowPath') props.propId = getState().selectedPropId || '';
+    if (type === 'FollowPath') { props.pathId = (getState().paths?.[0]?.id || ''); props.t = 0; }
     if (type === 'SetLightIntensity') { props.light = 'key'; props.value = 1; }
     if (type === 'SampleTrack') { props.target = 'light.key'; props.property = 'intensity'; }
     if (type === 'PathSample') { props.pathId = (getState().paths?.[0]?.id || ''); props.t = 0; }
@@ -165,6 +179,15 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'ScatterInstances') { props.propId = getState().selectedPropId || ''; props.count = 20; props.radius = 6; props.seed = 1; }
     if (type === 'GridInstances') { props.propId = getState().selectedPropId || ''; props.nx = 8; props.ny = 1; props.nz = 8; props.spacing = 1.5; }
     if (type === 'DistributeOnPathInstances') { props.propId = getState().selectedPropId || ''; props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
+    if (type === 'GridPoints') { props.nx = 8; props.ny = 1; props.nz = 8; props.spacing = 1.5; }
+    if (type === 'ScatterPoints') { props.count = 20; props.radius = 6; props.seed = 1; }
+    if (type === 'LinePoints') { props.count = 10; props.ax=0; props.ay=0; props.az=0; props.bx=5; props.by=0; props.bz=0; }
+    if (type === 'MergePoints') { }
+    if (type === 'DistributePointsOnPath') { props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
+    if (type === 'TransformPoints') { props.dx=0; props.dy=0; props.dz=0; props.ry=0; props.sx=1; props.sy=1; props.sz=1; }
+    if (type === 'JitterPoints') { props.amount = 0.2; props.seed = 1; }
+    if (type === 'RandomScalePoints') { props.min = 0.7; props.max = 1.3; props.seed = 1; }
+    if (type === 'InstanceOnPoints') { props.propId = getState().selectedPropId || ''; }
     addGraphNode(type, props);
   };
   panel.querySelector('[data-add-selected]')?.addEventListener('click', () => addNodeOfType(typeSel.value || 'Constant'));
@@ -190,9 +213,29 @@ export function mountNodeGraphPanel(root: HTMLElement) {
   panel.querySelector('[data-template-geom]')?.addEventListener('click', () => {
     const propId = getState().selectedPropId || '';
     const pathId = (getState().paths?.[0]?.id || '');
-    addGraphNode('ScatterInstances', { propId, count: 20, radius: 6, seed: 1 });
+    const a = addGraphNode('GridPoints', { nx: 6, ny: 1, nz: 6, spacing: 1.2 });
+    const b = addGraphNode('JitterPoints', { amount: 0.25, seed: 1 });
+    const c = addGraphNode('InstanceOnPoints', { propId });
+    addGraphEdge(a, 'points', b, 'points');
+    addGraphEdge(b, 'points', c, 'points');
+    // also add a path-based action example
     addGraphNode('DistributeOnPathInstances', { propId, pathId, count: 20 });
-    status.textContent = 'Geometry template nodes added (set prop/path IDs then Apply).';
+    status.textContent = 'Geometry template added (GridPoints->Jitter->InstanceOnPoints + DistributeOnPathInstances). Set prop/path then Apply.';
+  });
+  panel.querySelector('[data-template-geoanim]')?.addEventListener('click', () => {
+    const propId = getState().selectedPropId || '';
+    const t = addGraphNode('Time', {});
+    const s = addGraphNode('Sin', {});
+    const m = addGraphNode('Multiply', { b: 0.5 });
+    const gp = addGraphNode('GridPoints', { nx: 5, ny: 1, nz: 5, spacing: 1.4 });
+    const tp = addGraphNode('TransformPoints', { dx:0, dy:0, dz:0, ry:0, sx:1, sy:1, sz:1 });
+    const out = addGraphNode('InstanceOnPoints', { propId });
+    addGraphEdge(t,'value',s,'value');
+    addGraphEdge(s,'value',m,'a');
+    addGraphEdge(m,'value',tp,'dy');
+    addGraphEdge(gp,'points',tp,'points');
+    addGraphEdge(tp,'points',out,'points');
+    status.textContent = 'Geo+Anim template added (Time->Sin->TransformPoints.dy -> InstanceOnPoints). Set prop and Apply.';
   });
   panel.querySelector('[data-layout]')?.addEventListener('click', () => {
     const g:any = (getState() as any).graph; if (!g?.nodes?.length) return;
@@ -223,12 +266,12 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     }
     if (targetInput.value !== '') {
       if (n.type === 'SampleTrack') p.target = targetInput.value;
-      else if (n.type === 'PathSample') p.pathId = targetInput.value;
+      else if (n.type === 'PathSample' || n.type === 'FollowPath') p.pathId = targetInput.value;
       else if (n.type === 'SetLightIntensity') p.light = targetInput.value;
     }
     if (propNameInput.value !== '') {
       if (n.type === 'SampleTrack') p.property = propNameInput.value;
-      if (n.type === 'GridInstances') p.spacing = Number(propNameInput.value);
+      if (n.type === 'GridInstances' || n.type === 'GridPoints') p.spacing = Number(propNameInput.value);
       if (n.type === 'MultiplyAdd') p.factor = Number(propNameInput.value);
       if (n.type === 'Backdrop' && propNameInput.value.includes(',')) { const [w,h]=propNameInput.value.split(',').map(Number); if(Number.isFinite(w)) p.w=w; if(Number.isFinite(h)) p.h=h; }
     }
@@ -240,12 +283,18 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       if (Number.isFinite(om)) p.outMin = om;
       if (Number.isFinite(ox)) p.outMax = ox;
     }
-    if (n.type === 'ScatterInstances' || n.type === 'DistributeOnPathInstances' || n.type === 'GridInstances') {
+    if (['ScatterInstances','DistributeOnPathInstances','GridInstances','GridPoints','ScatterPoints','DistributePointsOnPath','JitterPoints','InstanceOnPoints','TransformPoints','RandomScalePoints'].includes(n.type)) {
       if (targetInput.value !== '') p.pathId = targetInput.value;
-      if (countValInput.value !== '') { if (n.type === 'GridInstances') p.nx = Number(countValInput.value); else p.count = Number(countValInput.value); }
-      if (radiusValInput.value !== '') { if (n.type === 'GridInstances') p.ny = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }
-      if (seedValInput.value !== '') { if (n.type === 'GridInstances') p.nz = Number(seedValInput.value); else p.seed = Number(seedValInput.value); }
+      if (countValInput.value !== '') {
+        if (n.type === 'GridInstances' || n.type === 'GridPoints') p.nx = Number(countValInput.value);
+        else if (n.type === 'JitterPoints') p.amount = Number(countValInput.value);
+      if (n.type === 'RandomScalePoints') { if (constValInput.value!=='') p.min = Number(constValInput.value); if (bValInput.value!=='') p.max = Number(bValInput.value); if (seedValInput.value!=='') p.seed = Number(seedValInput.value); }
+        else p.count = Number(countValInput.value);
+      }
+      if (radiusValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.ny = Number(radiusValInput.value); else p.radius = Number(radiusValInput.value); }
+      if (seedValInput.value !== '') { if (n.type === 'GridInstances' || n.type === 'GridPoints') p.nz = Number(seedValInput.value); else p.seed = Number(seedValInput.value); }
       if (propIdInput.value) p.propId = propIdInput.value;
+      if (n.type === 'TransformPoints') { if (constValInput.value!=='') p.dx = Number(constValInput.value); if (bValInput.value!=='') p.dy = Number(bValInput.value); if (radiusValInput.value!=='') p.ry = Number(radiusValInput.value); if (seedValInput.value!=='') p.dz = Number(seedValInput.value); }
     }
     updateGraphNode(selectedNodeId, { props: p }, { history: true });
   });
@@ -437,23 +486,30 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       sel.type==='ScatterInstances' ? 'Uses Prop ID, Count/NX, Radius/NY, Seed/NZ' :
       sel.type==='GridInstances' ? 'Uses Prop ID, Count/NX, Radius/NY, Seed/NZ, Property/Spacing' :
       sel.type==='DistributeOnPathInstances' ? 'Uses Prop ID, Target/Path, Count/NX' :
+      sel.type==='GridPoints' ? 'Count/NX,Radius/NY,Seed/NZ, Property=spacing' :
+      sel.type==='ScatterPoints' ? 'Count, Radius, Seed (Count/NX,Radius/NY,Seed/NZ fields)' :
+      sel.type==='DistributePointsOnPath' ? 'Target/Path, Count/NX' :
+      sel.type==='TransformPoints' ? 'Uses A=dx,B=dy,Value=dz, Property=ry,sx,sy,sz (manual via props)' :
+      sel.type==='JitterPoints' ? 'Count/NX=amount, Seed/NZ' :
+      sel.type==='RandomScalePoints' ? 'A=min, B=max, Seed/NZ' :
+      sel.type==='InstanceOnPoints' ? 'Uses Prop ID (points from input)' :
       sel.type==='Comment' ? 'Use Target for text' :
       sel.type==='Backdrop' ? 'Use Target=title, Property=w,h' : '';
     propsBox.textContent = sel ? `id: ${sel.id.slice(0,8)}\ntype: ${sel.type}${hint ? `\n${hint}` : ''}\n${JSON.stringify(sel.props||{})}` : '(none)';
     if (sel && document.activeElement !== propIdInput) propIdInput.value = sel.props?.propId || '';
     if (sel && document.activeElement !== constValInput) {
-      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : (sel.type === 'MultiplyAdd' ? sel.props?.a : sel.props?.value));
+      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : (sel.type === 'MultiplyAdd' ? sel.props?.a : (sel.type === 'TransformPoints' ? sel.props?.dx : sel.props?.value)));
       constValInput.value = String(v ?? (sel.type === 'Constant' ? 1 : 0));
     }
     if (sel && document.activeElement !== bValInput) {
-      const v = sel.type === 'Oscillator' ? sel.props?.frequency : (sel.type === 'Remap' ? sel.props?.inMax : (sel.props?.b ?? sel.props?.min ?? 0));
+      const v = sel.type === 'Oscillator' ? sel.props?.frequency : (sel.type === 'Remap' ? sel.props?.inMax : (sel.type === 'TransformPoints' ? sel.props?.dy : (sel.props?.b ?? sel.props?.min ?? 0)));
       bValInput.value = String(v ?? 0);
     }
     if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || '';
-    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : (sel?.type==='GridInstances' ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : ''))));
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : ''))));
     if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? '');
-    if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? '');
-    if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? '');
+    if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? sel.props?.ry ?? '');
+    if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? sel.props?.dz ?? '');
     edgesList.innerHTML = '';
     for (const e of g.edges as any[]) {
       const row = document.createElement('div');

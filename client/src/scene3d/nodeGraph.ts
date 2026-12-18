@@ -18,6 +18,7 @@ type EvalContext = {
   scatterInstances?: (propId: string, count: number, radius: number, seed: number) => void;
   gridInstances?: (propId: string, nx: number, ny: number, nz: number, spacing: number) => void;
   distributeOnPath?: (propId: string, pathId: string, count: number) => void;
+  setInstances?: (propId: string, instances: any[]) => void;
 };
 
 const _graphCache = new WeakMap<object, { frame: number; time: number }>();
@@ -192,6 +193,25 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         out.value = s;
         break;
       }
+      case 'SetPropRotation': {
+        const propId = String(p.propId || '');
+        const t = ctx.getPropTransform?.(propId);
+        if (propId && t) ctx.setPropTransform?.(propId, { rotation: [Number(ins.x ?? p.x ?? t.rotation[0]), Number(ins.y ?? p.y ?? t.rotation[1]), Number(ins.z ?? p.z ?? t.rotation[2])] });
+        out.value = 1; break;
+      }
+      case 'SetPropScale': {
+        const propId = String(p.propId || '');
+        const t = ctx.getPropTransform?.(propId);
+        if (propId && t) ctx.setPropTransform?.(propId, { scale: [Number(ins.x ?? p.x ?? t.scale[0]), Number(ins.y ?? p.y ?? t.scale[1]), Number(ins.z ?? p.z ?? t.scale[2])] });
+        out.value = 1; break;
+      }
+      case 'FollowPath': {
+        const propId = String(p.propId || ''); const pathId = String(p.pathId || '');
+        const tt = Math.max(0, Math.min(1, Number(ins.t ?? p.t ?? 0)));
+        const pt = ctx.samplePath?.(pathId, tt);
+        if (propId && pt) ctx.setPropPosition(propId, pt);
+        out.value = tt; break;
+      }
       case 'SetMaterialRoughness': {
         const v = Number(ins.value ?? p.value ?? 0.5);
         ctx.setMaterial?.({ roughness: v });
@@ -227,6 +247,67 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         const propId = String(p.propId || ''); const pathId = String(p.pathId || '');
         if (propId && pathId) ctx.distributeOnPath?.(propId, pathId, Math.max(2, Math.floor(Number(ins.count ?? p.count ?? 20))));
         out.value = 1; break;
+      }
+      case 'GridPoints': {
+        const nx=Math.max(1,Math.floor(Number(ins.nx ?? p.nx ?? 8))), ny=Math.max(1,Math.floor(Number(ins.ny ?? p.ny ?? 1))), nz=Math.max(1,Math.floor(Number(ins.nz ?? p.nz ?? 8)));
+        const spacing=Number(ins.spacing ?? p.spacing ?? 1.5);
+        const pts:any[]=[]; for(let x=0;x<nx;x++) for(let y=0;y<ny;y++) for(let z=0;z<nz;z++) pts.push({ position:[x*spacing,y*spacing,z*spacing], rotation:[0,0,0], scale:[1,1,1] });
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'ScatterPoints': {
+        const count=Math.max(1,Math.floor(Number(ins.count ?? p.count ?? 20))); const radius=Number(ins.radius ?? p.radius ?? 6); const seed=Number(ins.seed ?? p.seed ?? 1);
+        const rnd=(i:number)=>{ const x=Math.sin(i*12.9898 + seed*78.233)*43758.5453; return x-Math.floor(x); };
+        const pts:any[]=[]; for(let i=0;i<count;i++){ const a=rnd(i)*Math.PI*2; const r=Math.sqrt(rnd(i+1000))*radius; pts.push({ position:[Math.cos(a)*r,0,Math.sin(a)*r], rotation:[0,rnd(i+2000)*Math.PI*2,0], scale:[1,1,1] }); }
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'LinePoints': {
+        const count=Math.max(2,Math.floor(Number(ins.count ?? p.count ?? 10)));
+        const ax=Number(p.ax ?? 0), ay=Number(p.ay ?? 0), az=Number(p.az ?? 0);
+        const bx=Number(p.bx ?? 5), by=Number(p.by ?? 0), bz=Number(p.bz ?? 0);
+        const pts:any[]=[]; for(let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); pts.push({ position:[ax+(bx-ax)*t, ay+(by-ay)*t, az+(bz-az)*t], rotation:[0,0,0], scale:[1,1,1] }); }
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'MergePoints': {
+        const a = Array.isArray(ins.a) ? ins.a : (Array.isArray(ins.points) ? ins.points : []);
+        const b = Array.isArray(ins.b) ? ins.b : [];
+        out.points = [...a, ...b]; out.value = out.points.length; break;
+      }
+      case 'DistributePointsOnPath': {
+        const pathId = String(p.pathId || ''); const count=Math.max(2,Math.floor(Number(ins.count ?? p.count ?? 20)));
+        const pts:any[]=[]; for(let i=0;i<count;i++){ const t=count<=1?0:i/(count-1); const pt=ctx.samplePath?.(pathId, t); if(pt) pts.push({ position:pt, rotation:[0,0,0], scale:[1,1,1] }); }
+        out.points = pts; out.value = pts.length; break;
+      }
+      case 'TransformPoints': {
+        const pts = Array.isArray(ins.points) ? ins.points : (Array.isArray(p.points) ? p.points : []);
+        const dx=Number(ins.dx ?? p.dx ?? 0), dy=Number(ins.dy ?? p.dy ?? 0), dz=Number(ins.dz ?? p.dz ?? 0);
+        const sx=Number(ins.sx ?? p.sx ?? 1), sy=Number(ins.sy ?? p.sy ?? 1), sz=Number(ins.sz ?? p.sz ?? 1);
+        const ry=Number(ins.ry ?? p.ry ?? 0);
+        out.points = pts.map((pt:any)=>({ position:[(pt.position?.[0]??0)+dx,(pt.position?.[1]??0)+dy,(pt.position?.[2]??0)+dz], rotation:[pt.rotation?.[0]??0,(pt.rotation?.[1]??0)+ry,pt.rotation?.[2]??0], scale:[(pt.scale?.[0]??1)*sx,(pt.scale?.[1]??1)*sy,(pt.scale?.[2]??1)*sz] }));
+        out.value = out.points.length; break;
+      }
+      case 'JitterPoints': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const amt=Number(ins.amount ?? p.amount ?? 0.2); const seed=Number(ins.seed ?? p.seed ?? 1);
+        const rnd=(i:number)=>{ const x=Math.sin(i*12.9898 + seed*78.233)*43758.5453; return x-Math.floor(x); };
+        out.points = pts.map((pt:any,i:number)=>({ position:[(pt.position?.[0]??0)+(rnd(i)-0.5)*amt,(pt.position?.[1]??0),(pt.position?.[2]??0)+(rnd(i+999)-0.5)*amt], rotation:pt.rotation||[0,0,0], scale:pt.scale||[1,1,1] }));
+        out.value = out.points.length; break;
+      }
+      case 'RandomScalePoints': {
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const min=Number(ins.min ?? p.min ?? 0.7), max=Number(ins.max ?? p.max ?? 1.3), seed=Number(ins.seed ?? p.seed ?? 1);
+        const rnd=(i:number)=>{ const x=Math.sin(i*33.13 + seed*11.7)*43758.5453; return x-Math.floor(x); };
+        out.points = pts.map((pt:any,i:number)=>{ const s=min + (max-min)*rnd(i); return { position:pt.position||[0,0,0], rotation:pt.rotation||[0,0,0], scale:[(pt.scale?.[0]??1)*s,(pt.scale?.[1]??1)*s,(pt.scale?.[2]??1)*s] }; });
+        out.value = out.points.length; break;
+      }
+      case 'InstanceOnPoints': {
+        const propId = String(p.propId || '');
+        const pts = Array.isArray(ins.points) ? ins.points : [];
+        if (propId && pts.length) {
+          const instances = pts.map((pt:any,i:number)=>({ id:`np-${propId}-${i}`, position:pt.position||[0,0,0], rotation:pt.rotation||[0,0,0], scale:pt.scale||[1,1,1], visible:true }));
+          // use gridInstances API shape via ctx.scatterInstances-like? call through custom
+          (ctx as any).setInstances?.(propId, instances);
+        }
+        out.value = pts.length; break;
       }
       default:
         // Unknown node types are ignored (placeholder behavior in data model).

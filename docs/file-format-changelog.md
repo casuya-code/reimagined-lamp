@@ -43,4 +43,4 @@
 
 ## Additive graph node types (data-compatible)
 - Graph node `type` is a string; unknown node types are preserved in data and ignored by evaluator.
-- Added node types used by current editor/evaluator: `ScatterInstances`, `GridInstances`, `DistributeOnPathInstances` (plus existing Phase 5 nodes).
+- Added node types used by current editor/evaluator include: `ScatterInstances`, `GridInstances`, `DistributeOnPathInstances`, `GridPoints`, `ScatterPoints`, `DistributePointsOnPath`, `TransformPoints`, `JitterPoints`, `RandomScalePoints`, `LinePoints`, `MergePoints`, `InstanceOnPoints`, `SetPropRotation`, `SetPropScale`, `FollowPath`, `Negate`, `Clamp01`, `MultiplyAdd` (plus existing Phase 5 nodes).
