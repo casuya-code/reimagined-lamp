@@ -82,6 +82,9 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         break;
       }
       case 'Abs': out.value = Math.abs(Number(ins.value ?? p.value ?? 0)); break;
+      case 'Negate': out.value = -Number(ins.value ?? p.value ?? 0); break;
+      case 'Clamp01': out.value = Math.max(0, Math.min(1, Number(ins.value ?? p.value ?? 0))); break;
+      case 'MultiplyAdd': out.value = Number(ins.value ?? p.a ?? 0) * Number(ins.factor ?? p.factor ?? 1) + Number(ins.b ?? p.b ?? 0); break;
       case 'Min': out.value = Math.min(Number(ins.a ?? p.a ?? 0), Number(ins.b ?? p.b ?? 0)); break;
       case 'Max': out.value = Math.max(Number(ins.a ?? p.a ?? 0), Number(ins.b ?? p.b ?? 0)); break;
       case 'Remap': {

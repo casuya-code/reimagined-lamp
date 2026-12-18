@@ -1,4 +1,4 @@
-﻿import { addGraphEdge, addGraphNode, clearGraph, getState, removeGraphEdge, removeGraphNode, updateGraphNode } from '../state/appStore';
+import { addGraphEdge, addGraphNode, clearGraph, getState, removeGraphEdge, removeGraphNode, updateGraphNode } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 
 type PortType = 'float'|'vec3'|'any';
@@ -14,6 +14,9 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   Power: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
   Mod: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
   Abs: { ins: { value:'float' }, outs: { value:'float' } },
+  Negate: { ins: { value:'float' }, outs: { value:'float' } },
+  Clamp01: { ins: { value:'float' }, outs: { value:'float' } },
+  MultiplyAdd: { ins: { value:'float', factor:'float', b:'float' }, outs: { value:'float' } },
   Floor: { ins: { value:'float' }, outs: { value:'float' } },
   Ceil: { ins: { value:'float' }, outs: { value:'float' } },
   Min: { ins: { a:'float', b:'float' }, outs: { value:'float' } },
@@ -71,6 +74,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-copy>Copy</button>
         <button class="ghost small" data-paste>Paste</button>
         <button class="ghost small" data-template-geom>Geom Template</button>
+        <button class="ghost small" data-layout>Auto Layout</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
       </div>
@@ -157,6 +161,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'PathSample') { props.pathId = (getState().paths?.[0]?.id || ''); props.t = 0; }
     if (type === 'Remap') { props.inMin = 0; props.inMax = 1; props.outMin = 0; props.outMax = 1; }
     if (type === 'Oscillator') { props.amplitude = 1; props.frequency = 1; props.phase = 0; }
+    if (type === 'MultiplyAdd') { props.a = 0; props.factor = 1; props.b = 0; }
     if (type === 'ScatterInstances') { props.propId = getState().selectedPropId || ''; props.count = 20; props.radius = 6; props.seed = 1; }
     if (type === 'GridInstances') { props.propId = getState().selectedPropId || ''; props.nx = 8; props.ny = 1; props.nz = 8; props.spacing = 1.5; }
     if (type === 'DistributeOnPathInstances') { props.propId = getState().selectedPropId || ''; props.pathId = (getState().paths?.[0]?.id || ''); props.count = 20; }
@@ -189,6 +194,12 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     addGraphNode('DistributeOnPathInstances', { propId, pathId, count: 20 });
     status.textContent = 'Geometry template nodes added (set prop/path IDs then Apply).';
   });
+  panel.querySelector('[data-layout]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; if (!g?.nodes?.length) return;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(g.nodes.length)));
+    g.nodes.forEach((n:any, i:number) => { updateGraphNode(n.id, { x: 40 + (i % cols) * 220, y: 40 + Math.floor(i / cols) * 140 }); });
+    status.textContent = 'Auto layout applied';
+  });
   panel.querySelector('[data-clear]')?.addEventListener('click', () => { selectedNodeId = null; pendingOut = null; clearGraph(); });
   panel.querySelector('[data-delete]')?.addEventListener('click', () => { if (selectedNodeId) { removeGraphNode(selectedNodeId); selectedNodeId = null; } });
   panel.querySelector('[data-apply-props]')?.addEventListener('click', () => {
@@ -201,6 +212,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (constValInput.value !== '') {
       if (n.type === 'Oscillator') p.amplitude = Number(constValInput.value);
       else if (n.type === 'Remap') p.inMin = Number(constValInput.value);
+      else if (n.type === 'MultiplyAdd') p.a = Number(constValInput.value);
       else p.value = Number(constValInput.value);
     }
     if (bValInput.value !== '') {
@@ -217,6 +229,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (propNameInput.value !== '') {
       if (n.type === 'SampleTrack') p.property = propNameInput.value;
       if (n.type === 'GridInstances') p.spacing = Number(propNameInput.value);
+      if (n.type === 'MultiplyAdd') p.factor = Number(propNameInput.value);
       if (n.type === 'Backdrop' && propNameInput.value.includes(',')) { const [w,h]=propNameInput.value.split(',').map(Number); if(Number.isFinite(w)) p.w=w; if(Number.isFinite(h)) p.h=h; }
     }
     if (n.type === 'Comment' && targetInput.value !== '') p.text = targetInput.value;
@@ -419,10 +432,17 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     }
 
     const sel = (g.nodes as any[]).find((n:any)=>n.id===selectedNodeId);
-    propsBox.textContent = sel ? `id: ${sel.id.slice(0,8)}\ntype: ${sel.type}\n${JSON.stringify(sel.props||{})}` : '(none)';
+    const hint = !sel ? '' :
+      sel.type==='MultiplyAdd' ? 'A*factor+B (use A, B, Property=factor)' :
+      sel.type==='ScatterInstances' ? 'Uses Prop ID, Count/NX, Radius/NY, Seed/NZ' :
+      sel.type==='GridInstances' ? 'Uses Prop ID, Count/NX, Radius/NY, Seed/NZ, Property/Spacing' :
+      sel.type==='DistributeOnPathInstances' ? 'Uses Prop ID, Target/Path, Count/NX' :
+      sel.type==='Comment' ? 'Use Target for text' :
+      sel.type==='Backdrop' ? 'Use Target=title, Property=w,h' : '';
+    propsBox.textContent = sel ? `id: ${sel.id.slice(0,8)}\ntype: ${sel.type}${hint ? `\n${hint}` : ''}\n${JSON.stringify(sel.props||{})}` : '(none)';
     if (sel && document.activeElement !== propIdInput) propIdInput.value = sel.props?.propId || '';
     if (sel && document.activeElement !== constValInput) {
-      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : sel.props?.value);
+      const v = sel.type === 'Oscillator' ? sel.props?.amplitude : (sel.type === 'Remap' ? sel.props?.inMin : (sel.type === 'MultiplyAdd' ? sel.props?.a : sel.props?.value));
       constValInput.value = String(v ?? (sel.type === 'Constant' ? 1 : 0));
     }
     if (sel && document.activeElement !== bValInput) {
@@ -430,7 +450,7 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       bValInput.value = String(v ?? 0);
     }
     if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || '';
-    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : (sel?.type==='GridInstances' ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : '')));
+    if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : (sel?.type==='GridInstances' ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : ''))));
     if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? '');
     if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? '');
     if (sel && document.activeElement !== seedValInput) seedValInput.value = String(sel.props?.seed ?? sel.props?.nz ?? '');
