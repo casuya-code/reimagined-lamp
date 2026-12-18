@@ -826,6 +826,7 @@ export async function mountStudio(root: HTMLElement) {
       <details class="toolbar-more">
         <summary class="btn ghost small">Panels</summary>
         <div class="toolbar-more-menu">
+          <button class="ghost small" data-action="reset-layout" title="Reset panel layout">Reset Layout</button>
           <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hierarchy</button>
           <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Inspector</button>
           <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Timeline</button>
@@ -1379,6 +1380,27 @@ export async function mountStudio(root: HTMLElement) {
     pill.textContent = s.dirty ? 'Unsaved changes' : (s.currentProjectId ? 'Saved' : 'Local draft');
     pill.className = 'pill ' + (s.dirty ? 'warn' : 'ok');
     if (!paintStatus.textContent) paintStatus.textContent = s.selectedJoint ? `Selected part: ${s.selectedJoint}` : 'Select a body part to paint.';
+
+    const setActive = (action: string, on: boolean) => {
+      const btn = topbar.querySelector<HTMLElement>(`[data-action="${action}"]`);
+      if (btn) btn.classList.toggle('active', on);
+    };
+    setActive('toggle-hierarchy', !!s.hierarchyVisible);
+    setActive('toggle-inspector', !!s.inspectorVisible);
+    setActive('toggle-timeline', !!s.timelineVisible);
+    setActive('toggle-nla', !!s.nlaPanelVisible);
+    setActive('toggle-physics', !!s.physicsPanelVisible);
+    setActive('toggle-plugins', !!s.pluginPanelVisible);
+    setActive('toggle-collab', !!s.collabPanelVisible);
+    setActive('toggle-skin', !!s.weightPaintVisible);
+    setActive('toggle-mat', overlay.querySelector<HTMLElement>('.material-panel')?.style.display !== 'none');
+    setActive('toggle-cam', overlay.querySelector<HTMLElement>('.camera-timeline-panel')?.style.display !== 'none');
+    setActive('toggle-story', overlay.querySelector<HTMLElement>('.story-panel')?.style.display !== 'none');
+    setActive('toggle-morph', overlay.querySelector<HTMLElement>('.morph-panel')?.style.display !== 'none');
+    setActive('tool-paint', s.tool === 'paint');
+    setActive('tool-translate', s.tool === 'translate');
+    setActive('tool-rotate', s.tool === 'rotate');
+    setActive('tool-scale', s.tool === 'scale');
   }
 
   function syncSelectionRing() {
@@ -2150,6 +2172,31 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="toggle-morph"]')?.addEventListener('click', () => {
     morphPanel.panel.style.display = morphPanel.panel.style.display === 'none' ? '' : 'none';
     morphPanel.render();
+  });
+  topbar.querySelector('[data-action="reset-layout"]')?.addEventListener('click', () => {
+    setState({
+      hierarchyVisible: true,
+      inspectorVisible: true,
+      timelineVisible: true,
+      scenePanelVisible: true,
+      nlaPanelVisible: false,
+      physicsPanelVisible: false,
+      pluginPanelVisible: false,
+      collabPanelVisible: false,
+      weightPaintVisible: false,
+    } as any);
+    const set = (el: HTMLElement | null, css: Partial<CSSStyleDeclaration>) => { if (el) Object.assign(el.style, css); };
+    set(overlay.querySelector<HTMLElement>('.hierarchy-panel'), { top:'68px', left:'10px', right:'', bottom:'', display:'' });
+    set(overlay.querySelector<HTMLElement>('.scene-panel'), { top:'calc(68px + 39vh)', left:'10px', right:'', bottom:'', display:'' });
+    set(overlay.querySelector<HTMLElement>('.inspector'), { top:'68px', right:'10px', left:'', bottom:'', display:'' });
+    set(overlay.querySelector<HTMLElement>('.timeline'), { left:'280px', right:'350px', bottom:'10px', top:'', display:'' });
+    set(overlay.querySelector<HTMLElement>('.material-panel'), { display:'none', top:'', left:'', right:'', bottom:'' });
+    set(overlay.querySelector<HTMLElement>('.camera-timeline-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.story-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.morph-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.graph-panel'), { display:'none' });
+    set(overlay.querySelector<HTMLElement>('.paint-panel'), { display:'none' });
+    toast('Layout reset');
   });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });

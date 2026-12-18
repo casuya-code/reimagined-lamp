@@ -52,6 +52,7 @@ button.ghost,.btn.ghost{background:transparent;color:#cfd5e2}
 button.primary,.btn.primary{background:var(--accent);color:#fff;border-color:transparent}
 button.small{padding:3px 7px;font-size:10px}
 button:disabled,input:disabled{opacity:.5;cursor:not-allowed}
+button.active,.btn.active{background:rgba(95,140,255,.16);border-color:rgba(95,140,255,.45);color:#dbe6ff}
 .file-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center}
 .sep{border:0;border-top:1px solid var(--border);margin:8px 0}
 
