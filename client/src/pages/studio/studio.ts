@@ -1452,6 +1452,46 @@ export async function mountStudio(root: HTMLElement) {
         pivot.rotation.z += (tz - pivot.rotation.z) * influence;
         pivot.updateMatrixWorld(true);
       }
+      if (c.type === 'ik-target-prop' && c.propId && c.joint) {
+        const obj = propObjects.get(c.propId);
+        if (!obj) continue;
+        const chains: Record<string, string[]> = {
+          handL: ['shoulderL', 'upperArmL', 'forearmL', 'handL'],
+          handR: ['shoulderR', 'upperArmR', 'forearmR', 'handR'],
+          footL: ['thighL', 'shinL', 'footL'],
+          footR: ['thighR', 'shinR', 'footR'],
+        };
+        const chain = chains[c.joint];
+        if (!chain) continue;
+        const target = new THREE.Vector3();
+        obj.getWorldPosition(target);
+        const influence = Math.max(0, Math.min(1, c.influence ?? 1));
+        // Simple CCD: rotate chain joints (excluding end effector) so end effector approaches target.
+        for (let iter = 0; iter < 5; iter++) {
+          for (let i = chain.length - 2; i >= 0; i--) {
+            const jointPivot = figure.pivots[chain[i]];
+            const endPivot = figure.pivots[chain[chain.length - 1]];
+            if (!jointPivot || !endPivot) continue;
+            const jointPos = new THREE.Vector3(); jointPivot.getWorldPosition(jointPos);
+            const endPos = new THREE.Vector3(); endPivot.getWorldPosition(endPos);
+            const toEnd = endPos.sub(jointPos).normalize();
+            const toTarget = target.clone().sub(jointPos).normalize();
+            if (toEnd.lengthSq() < 1e-6 || toTarget.lengthSq() < 1e-6) continue;
+            const quat = new THREE.Quaternion().setFromUnitVectors(toEnd, toTarget);
+            // dampen / influence
+            const identity = new THREE.Quaternion();
+            quat.slerp(identity, 1 - (0.35 * influence));
+            const parentWorld = new THREE.Quaternion();
+            jointPivot.parent?.getWorldQuaternion(parentWorld);
+            const worldQ = new THREE.Quaternion();
+            jointPivot.getWorldQuaternion(worldQ);
+            const newWorld = quat.multiply(worldQ);
+            const local = parentWorld.invert().multiply(newWorld);
+            jointPivot.quaternion.copy(local);
+            jointPivot.updateMatrixWorld(true);
+          }
+        }
+      }
     }
   }
 

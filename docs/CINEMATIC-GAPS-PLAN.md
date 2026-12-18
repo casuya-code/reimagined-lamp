@@ -27,11 +27,11 @@ Implemented in the web studio so far:
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 - Lip-sync markers: timed viseme cues (intensity/hold) overlay morph targets during playback/scrub.
-- Constraints (lite): parent-prop-to-joint, maintain-offset prop follow, aim-joint-at-prop, and limit-joint-rotation constraints, stored in scene and applied at runtime/export frames.
+- Constraints (lite): parent-prop-to-joint, maintain-offset prop follow, aim-joint-at-prop, limit-joint-rotation, and IK target-prop (CCD limb solve) constraints, stored in scene and applied at runtime/export frames.
 - Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls (procedural foam layer; not shoreline simulation).
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: full IK/FK + pole-target solver, authored facial rig/phoneme auto-retarget libraries, true shoreline depth-blend water simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + pole-vector solver, authored facial rig/phoneme auto-retarget libraries, true shoreline depth-blend water simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -39,7 +39,7 @@ Still intentionally external or future work: full IK/FK + pole-target solver, au
 - [ ] Make a **skinned character rig the primary authored path** (not rigid box pivots).
 - [ ] Import rigged GLB characters with skeleton/bone picker, bind pose, and clip playback.
 - [ ] Real **IK/FK** system: IK solver (CCD/FABRIK), pole vectors, IK/FK blend, foot/hand locks, floor/contact constraints.
-- [x] Constraint system (lite): parent/maintain-offset/aim/limit-rotation constraints (full IK pole solver + multi-bone constraint stacks still future).
+- [x] Constraint system (lite): parent/maintain-offset/aim/limit-rotation/IK-target constraints (full pole-vector solver + multi-bone constraint stacks still future).
 - [x] **Morph targets / blendshapes**: imported GLB channels, facial presets, per-channel keyframes (visemes/correctives still future).
 - [x] Facial controls: jaw/eyes/lids/brows/mouth preset buttons (fuzzy name match) + timed lip-sync viseme markers.
 - [ ] Retargeting workflow: bone map UI, axis/scale conversion, bind-pose calibration, animation clip retarget/bake.

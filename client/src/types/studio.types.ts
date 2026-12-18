@@ -345,7 +345,7 @@ export interface LipSyncCue {
   hold: number;
 }
 
-export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint' | 'maintain-offset-prop' | 'limit-joint-rotation';
+export type SceneConstraintType = 'aim-joint-at-prop' | 'parent-prop-to-joint' | 'maintain-offset-prop' | 'limit-joint-rotation' | 'ik-target-prop';
 export interface SceneConstraint {
   id: string;
   type: SceneConstraintType;
