@@ -235,6 +235,57 @@ export async function mountStudio(root: HTMLElement) {
   let lastFoliageSig = '';
   const water = createWaterSystem();
   ctx.scene.add(water.mesh);
+  // Shoreline foam overlay (terrain-height based blend; pragmatic shoreline approximation)
+  const shorelineGeo = new THREE.PlaneGeometry(1, 1, 1, 1);
+  shorelineGeo.rotateX(-Math.PI / 2);
+  const shorelineTex = new THREE.CanvasTexture(document.createElement('canvas'));
+  shorelineTex.wrapS = shorelineTex.wrapT = THREE.ClampToEdgeWrapping;
+  const shorelineMat = new THREE.MeshBasicMaterial({ map: shorelineTex, transparent: true, opacity: 0.9, depthWrite: false });
+  const shorelineMesh = new THREE.Mesh(shorelineGeo, shorelineMat);
+  shorelineMesh.name = 'ShorelineFoam';
+  shorelineMesh.position.y = 0.02;
+  shorelineMesh.renderOrder = 4;
+  shorelineMesh.visible = false;
+  ctx.scene.add(shorelineMesh);
+  let lastShoreSig = '';
+  function syncShoreline() {
+    const w = getState().water;
+    const t = getState().terrain;
+    if (!w.enabled || !t.enabled) { shorelineMesh.visible = false; return; }
+    const foamAmount = Math.max(0, Math.min(1, (w as any).foam ?? 0.35));
+    shorelineMesh.visible = foamAmount > 0.001;
+    const size = Math.max(2, w.size || 24);
+    shorelineMesh.scale.set(size, 1, size);
+    shorelineMesh.position.y = (w.level ?? 0) + 0.015;
+    const sig = `${size}|${w.level}|${t.resolution}|${t.width}|${t.depth}|${t.heightScale}|${(t.heights || []).length}|${foamAmount}|${(w as any).foamColor || ''}`;
+    if (sig === lastShoreSig) return;
+    lastShoreSig = sig;
+    const res = 128;
+    const canvas = shorelineTex.image as HTMLCanvasElement;
+    canvas.width = res; canvas.height = res;
+    const c = canvas.getContext('2d')!;
+    const img = c.createImageData(res, res);
+    const foamColor = new THREE.Color((w as any).foamColor || '#dff7ff');
+    const fr = Math.round(foamColor.r * 255), fg = Math.round(foamColor.g * 255), fb = Math.round(foamColor.b * 255);
+    const waterLevel = w.level ?? 0;
+    for (let y = 0; y < res; y++) {
+      for (let x = 0; x < res; x++) {
+        const wx = ((x / (res - 1)) - 0.5) * size;
+        const wz = ((y / (res - 1)) - 0.5) * size;
+        const h = terrain.sampleHeight(wx, wz, t);
+        const d = h - waterLevel; // positive above water
+        const band = 0.45;
+        const shore = Math.max(0, 1 - Math.abs(d) / band);
+        const n = (Math.sin(x * 0.7) + Math.cos(y * 0.6) + Math.sin((x + y) * 0.23)) * 0.166 + 0.5;
+        const a = Math.max(0, Math.min(1, shore * (0.55 + n * 0.75) * foamAmount));
+        const i = (y * res + x) * 4;
+        img.data[i] = fr; img.data[i + 1] = fg; img.data[i + 2] = fb; img.data[i + 3] = Math.round(a * 255);
+      }
+    }
+    c.putImageData(img, 0, 0);
+    shorelineTex.needsUpdate = true;
+    shorelineMat.opacity = 0.35 + foamAmount * 0.65;
+  }
   const figure = buildFigure(getState().settings.figure);
   ctx.scene.add(figure.root);
   const ghostPrev = buildFigure(getState().settings.figure);
@@ -623,6 +674,7 @@ export async function mountStudio(root: HTMLElement) {
       if (terrainStroke) setTerrainData({ ...getState().terrain, heights: terrainStroke.heights, paint: terrainStroke.paint });
       terrainStroke = null;
       lastFoliageSig = ''; // allow foliage to re-sit if desired later
+      lastShoreSig = '';
       syncFoliage();
       rig.controls.enabled = true;
       pointerGuard.release(e.pointerId);
@@ -1648,6 +1700,7 @@ export async function mountStudio(root: HTMLElement) {
     syncFigureTerrainPlacement();
     syncFoliage();
     syncWater();
+    syncShoreline();
     syncPropLods();
     applySceneConstraints();
     // collab presence/selection broadcast (throttled by change)
@@ -2280,6 +2333,7 @@ export async function mountStudio(root: HTMLElement) {
   syncTerrain();
   syncFoliage();
   syncWater();
+  syncShoreline();
   syncPropLods();
   applySceneConstraints();
   syncPanels();
@@ -2354,6 +2408,9 @@ export async function mountStudio(root: HTMLElement) {
     paintSystem.dispose();
     terrain.dispose();
     water.dispose();
+    shorelineGeo.dispose();
+    shorelineTex.dispose();
+    shorelineMat.dispose();
     foliageGroup.traverse((obj: any) => { if (obj.geometry) obj.geometry.dispose?.(); if (obj.material) (Array.isArray(obj.material)?obj.material:[obj.material]).forEach((m:any)=>m.dispose?.()); });
     gizmo.dispose();
     rig.controls.dispose();
