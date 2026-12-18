@@ -2,16 +2,8 @@ import { getState, updateProp, updateSettings } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { toast } from './toast';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
+import { putAssetFile } from '../utils/assetStore';
 import type { PbrMaterial } from '../types/studio.types';
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error('Failed to read file'));
-    r.readAsDataURL(file);
-  });
-}
 
 export function mountMaterialPanel(root: HTMLElement) {
   const panel = document.createElement('div');
@@ -105,7 +97,7 @@ export function mountMaterialPanel(root: HTMLElement) {
       if (!file) return;
       if (!checkAssetSize(file, ASSET_LIMITS.texture, 'Texture map')) { (e.target as HTMLInputElement).value = ''; return; }
       try {
-        const url = await readFileAsDataUrl(file);
+        const url = await putAssetFile(file);
         patchMat({ [key]: url } as any);
         toast(`${String(key)} loaded`);
       } catch (err) { toast((err as Error).message, 'error'); }

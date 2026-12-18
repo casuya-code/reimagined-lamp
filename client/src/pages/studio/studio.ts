@@ -44,6 +44,7 @@ import { downloadJson, readJsonFile } from '../../utils/download';
 import { exportCanvasPng, exportSceneGltf, recordCanvasWebm } from '../../utils/exporters';
 import { buildZip } from '../../utils/zip';
 import { ASSET_LIMITS, checkAssetSize } from '../../utils/assetLimits';
+import { inlineAssetValue, putAssetFile, resolveAssetUrl } from '../../utils/assetStore';
 import {
   clearDraft,
   getState,
@@ -287,8 +288,9 @@ export async function mountStudio(root: HTMLElement) {
       group.position.set(...prop.transform.position);
       group.rotation.set(...prop.transform.rotation);
       group.scale.set(...prop.transform.scale);
-      // async load; attach when ready
-      gltfLoader.load(prop.modelData, (gltf) => {
+      // async load; attach when ready (supports asset: refs)
+      void resolveAssetUrl(prop.modelData).then((url) => {
+      gltfLoader.load(url || prop.modelData!, (gltf) => {
         // clear previous children
         while (group.children.length) group.remove(group.children[0]);
         const model = gltf.scene;
@@ -304,6 +306,10 @@ export async function mountStudio(root: HTMLElement) {
         }
       }, undefined, () => {
         // fallback marker
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5), new THREE.MeshStandardMaterial({color:'#ff6666'}));
+        group.add(mesh);
+      });
+      }).catch(() => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5), new THREE.MeshStandardMaterial({color:'#ff6666'}));
         group.add(mesh);
       });
@@ -911,7 +917,9 @@ export async function mountStudio(root: HTMLElement) {
     if (hdriLoading) return;
     hdriLoading = true;
     try {
-      const hdr = await rgbeLoader.loadAsync(src);
+      const resolved = await resolveAssetUrl(src);
+      if (!resolved) throw new Error('Missing HDRI asset');
+      const hdr = await rgbeLoader.loadAsync(resolved);
       const nextTex = pmrem.fromEquirectangular(hdr).texture;
       hdr.dispose();
       if (hdriTex) { hdriTex.dispose(); }
@@ -967,7 +975,9 @@ export async function mountStudio(root: HTMLElement) {
     if (lutLoading) return;
     lutLoading = true;
     try {
-      const tex = await lutLoader.loadAsync(src);
+      const resolved = await resolveAssetUrl(src);
+      if (!resolved) throw new Error('Missing LUT asset');
+      const tex = await lutLoader.loadAsync(resolved);
       tex.minFilter = THREE.LinearFilter;
       tex.magFilter = THREE.LinearFilter;
       tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -1208,7 +1218,20 @@ export async function mountStudio(root: HTMLElement) {
   const texCache = new Map<string, THREE.Texture>();
   function getTex(url?: string) {
     if (!url) return null;
-    if (texCache.has(url)) return texCache.get(url)!;
+    const cached = texCache.get(url);
+    if (cached) return cached;
+    if (url.startsWith('asset:')) {
+      const t = new THREE.Texture();
+      t.colorSpace = THREE.SRGBColorSpace;
+      texCache.set(url, t);
+      void resolveAssetUrl(url).then((resolved) => {
+        if (!resolved) return;
+        const img = new Image();
+        img.onload = () => { t.image = img; t.needsUpdate = true; };
+        img.src = resolved;
+      });
+      return t;
+    }
     const t = texLoader.load(url);
     t.colorSpace = THREE.SRGBColorSpace;
     texCache.set(url, t);
@@ -1403,15 +1426,18 @@ export async function mountStudio(root: HTMLElement) {
   audioEl.loop = false;
   let lastAudioSrc = '';
 
-  function syncAudio(s = getState()) {
+  async function syncAudio(s = getState()) {
     const a = s.audio;
     if (!a || !a.dataUrl) {
       if (!audioEl.paused) audioEl.pause();
       return;
     }
     if (lastAudioSrc !== a.dataUrl) {
-      lastAudioSrc = a.dataUrl;
-      audioEl.src = a.dataUrl;
+      const requested = a.dataUrl;
+      lastAudioSrc = requested;
+      const resolved = await resolveAssetUrl(requested);
+      if (lastAudioSrc !== requested) return; // changed while resolving
+      audioEl.src = resolved || requested;
     }
     audioEl.volume = Math.max(0, Math.min(1, a.volume ?? 1));
     audioEl.muted = !!a.muted;
@@ -1561,7 +1587,7 @@ export async function mountStudio(root: HTMLElement) {
     const s = getState();
     const title = (s.projectTitle || '').trim() || `Figure ${new Date().toLocaleString()}`;
     setState({ projectTitle: title });
-    const sceneData = toSceneData(getCameraSnapshot());
+    const sceneData = await inlineAssetValue(toSceneData(getCameraSnapshot())) as SceneData;
 
     try {
       if (!forceNew && s.currentProjectId) {
@@ -1588,7 +1614,7 @@ export async function mountStudio(root: HTMLElement) {
         markSaved(project.id, project.title, (project as any).updated_at ?? null);
         toast(forceNew ? 'Project saved as new copy' : 'Project created');
       }
-      saveDraft(getCameraSnapshot());
+      void saveDraft(getCameraSnapshot());
     } catch (err) {
       toast((err as Error).message, 'error');
     }
@@ -1739,15 +1765,10 @@ export async function mountStudio(root: HTMLElement) {
     if (!file) return;
     if (!checkAssetSize(file, ASSET_LIMITS.model, 'GLB/GLTF import')) { (e.target as HTMLInputElement).value = ''; return; }
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result));
-        r.onerror = () => reject(new Error('Failed to read file'));
-        r.readAsDataURL(file);
-      });
+      const modelData = await putAssetFile(file);
       // add as model prop
       const id = crypto.randomUUID();
-      const prop = { id, name: file.name.replace(/\.(glb|gltf)$/i,'') || 'model', kind: 'model' as const, color: '#ffffff', transform: { position:[0,0.5,0] as [number,number,number], rotation:[0,0,0] as [number,number,number], scale:[1,1,1] as [number,number,number] }, modelData: dataUrl };
+      const prop = { id, name: file.name.replace(/\.(glb|gltf)$/i,'') || 'model', kind: 'model' as const, color: '#ffffff', transform: { position:[0,0.5,0] as [number,number,number], rotation:[0,0,0] as [number,number,number], scale:[1,1,1] as [number,number,number] }, modelData };
       // push via state directly through import action
       const s0 = getState();
       pushHistory();
@@ -1762,12 +1783,7 @@ export async function mountStudio(root: HTMLElement) {
     if (!file) return;
     if (!checkAssetSize(file, ASSET_LIMITS.audio, 'Audio file')) { (e.target as HTMLInputElement).value = ''; return; }
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result));
-        r.onerror = () => reject(new Error('Failed to read audio'));
-        r.readAsDataURL(file);
-      });
+      const dataUrl = await putAssetFile(file);
       setAudio({ name: file.name, dataUrl, volume: 1, offset: 0, muted: false });
       toast(`Audio loaded: ${file.name}`);
     } catch (err) { toast((err as Error).message, 'error'); }
@@ -1776,8 +1792,13 @@ export async function mountStudio(root: HTMLElement) {
 
   const onSave = () => saveProject(false);
   const onSaveAs = () => saveProject(true);
-  const onNew = () => { clearDraft(); resetStudio(); resetCamera(); toast('New project'); };
-  const onExport = () => { const s = getState(); downloadJson(`${safeName(s.projectTitle)}.3d-studio.json`, { title: s.projectTitle, sceneData: toSceneData(getCameraSnapshot()) }); toast('Exported JSON'); };
+  const onNew = () => { void clearDraft(); resetStudio(); resetCamera(); toast('New project'); };
+  const onExport = async () => {
+    const s = getState();
+    const sceneData = await inlineAssetValue(toSceneData(getCameraSnapshot()));
+    downloadJson(`${safeName(s.projectTitle)}.3d-studio.json`, { title: s.projectTitle, sceneData });
+    toast('Exported JSON');
+  };
   const onImport = async (e: Event) => {
     const file = (e as CustomEvent<{ file: File }>).detail?.file;
     if (!file) return;
@@ -1942,15 +1963,16 @@ export async function mountStudio(root: HTMLElement) {
   };
   window.addEventListener('keydown', onKey);
 
-  const draftTimer = window.setInterval(() => { if (getState().dirty) saveDraft(getCameraSnapshot()); }, 5000);
+  const draftTimer = window.setInterval(() => { if (getState().dirty) void saveDraft(getCameraSnapshot()); }, 5000);
   const serverAutosave = window.setInterval(async () => {
     const s = getState();
     if (!s.dirty || !s.currentProjectId) return;
     try {
       const title = (s.projectTitle || '').trim() || 'Untitled Figure';
-      const { project } = await updateProject(s.currentProjectId, title, toSceneData(getCameraSnapshot()));
+      const sceneData = await inlineAssetValue(toSceneData(getCameraSnapshot())) as SceneData;
+      const { project } = await updateProject(s.currentProjectId, title, sceneData);
       markSaved(project.id, project.title, (project as any).updated_at ?? null);
-      saveDraft(getCameraSnapshot());
+      void saveDraft(getCameraSnapshot());
     } catch { /* silent; local draft still exists */ }
   }, 30000);
 
@@ -1964,7 +1986,7 @@ export async function mountStudio(root: HTMLElement) {
       toast(`Loaded "${project.title}"`);
     } catch (err) { toast((err as Error).message, 'error'); }
   } else {
-    const draft = loadDraft();
+    const draft = await loadDraft();
     if (draft?.sceneData) {
       const cam = loadSceneData(draft.sceneData, draft.projectId ?? null, draft.title, draft.serverUpdatedAt ?? null);
       applyCameraSnapshot(cam);

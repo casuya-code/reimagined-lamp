@@ -1,5 +1,6 @@
 import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, MorphState } from '../types/studio.types';
 import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultWater, defaultStory } from '../types/studio.types';
+import { deleteDraftRecord, loadDraftRecord, saveDraftRecord } from '../utils/assetStore';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -1072,13 +1073,27 @@ export function addFoliageSystem(kind: 'grass'|'tree'|'rock') {
 }
 export function removeFoliageSystem(id: string) { pushHistory(); setState({ foliage: state.foliage.filter(f => f.id !== id), dirty: true }); }
 
-export function saveDraft(camera?: { position: [number, number, number]; target: [number, number, number] }) {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ projectId: state.currentProjectId, title: state.projectTitle, sceneData: toSceneData(camera), savedAt: new Date().toISOString(), serverUpdatedAt: state.lastSavedServerUpdatedAt })); } catch {}
+export async function saveDraft(camera?: { position: [number, number, number]; target: [number, number, number] }) {
+  const payload = { projectId: state.currentProjectId, title: state.projectTitle, sceneData: toSceneData(camera), savedAt: new Date().toISOString(), serverUpdatedAt: state.lastSavedServerUpdatedAt };
+  try {
+    await saveDraftRecord(STORAGE_KEY, payload);
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+  } catch {
+    // Fallback for environments where IndexedDB is unavailable.
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch {}
+  }
 }
-export function loadDraft(): { projectId: string | null; title: string; sceneData: SceneData; serverUpdatedAt?: string | null } | null {
+export async function loadDraft(): Promise<{ projectId: string | null; title: string; sceneData: SceneData; serverUpdatedAt?: string | null } | null> {
+  try {
+    const idb = await loadDraftRecord<{ projectId: string | null; title: string; sceneData: SceneData; serverUpdatedAt?: string | null }>(STORAGE_KEY);
+    if (idb) return idb;
+  } catch {}
   try { const raw = localStorage.getItem(STORAGE_KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
 }
-export function clearDraft() { try { localStorage.removeItem(STORAGE_KEY); } catch {} }
+export async function clearDraft() {
+  try { await deleteDraftRecord(STORAGE_KEY); } catch {}
+  try { localStorage.removeItem(STORAGE_KEY); } catch {}
+}
 
 const POSES_KEY = '3d-studio:poses:v1';
 export type NamedPose = { name: string; joints: Record<string, { x: number; y: number; z: number }>; savedAt: string };

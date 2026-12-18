@@ -1,6 +1,7 @@
 import { applyNamedPose, deleteNamedPose, getState, listNamedPoses, mirrorPoseAtCurrentTime, resetPoseAtCurrentTime, saveNamedPose, updateSettings, setAudio, removeShot, setActiveShot, addShot, setTerrain, addFoliageSystem, setFoliage, setWater } from '../state/appStore';
 import { makePanelDraggable } from '../interactions/panelDragger';
 import { ASSET_LIMITS, checkAssetSize } from '../utils/assetLimits';
+import { putAssetFile } from '../utils/assetStore';
 
 export function mountScenePanel(root: HTMLElement) {
   const panel = document.createElement('div');
@@ -280,7 +281,7 @@ export function mountScenePanel(root: HTMLElement) {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     if (!checkAssetSize(file, ASSET_LIMITS.texture, 'LUT image')) { (e.target as HTMLInputElement).value = ''; return; }
-    const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(new Error('read failed')); r.readAsDataURL(file); });
+    const dataUrl = await putAssetFile(file);
     updateSettings({ grade: { ...getState().settings.grade, lutEnabled: true, lutDataUrl: dataUrl } });
     (e.target as HTMLInputElement).value = '';
   });
@@ -328,7 +329,7 @@ export function mountScenePanel(root: HTMLElement) {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
     if (!checkAssetSize(file, ASSET_LIMITS.hdri, 'HDRI file')) { (e.target as HTMLInputElement).value = ''; return; }
-    const dataUrl = await new Promise<string>((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.onerror = () => reject(new Error('read failed')); r.readAsDataURL(file); });
+    const dataUrl = await putAssetFile(file);
     updateSettings({ environment: { ...getState().settings.environment, hdriEnabled: true, hdriDataUrl: dataUrl } });
     (e.target as HTMLInputElement).value = '';
   });
