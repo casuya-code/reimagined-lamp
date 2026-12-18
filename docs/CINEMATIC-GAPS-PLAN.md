@@ -15,13 +15,14 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 ## Implementation status (2026-12-18)
 Implemented in the web studio so far:
 - HDRI environment lighting/background (`RGBELoader` + `PMREMGenerator`), linear/exp2 fog, ACES tone mapping/exposure, bloom, and DOF (`BokehPass`) with quality/perf gating.
-- Camera keyframes/target/FOV sampling, named shots, camera timeline panel, editable graph keys with bezier handles.
+- Camera keyframes/target/FOV sampling with roll/shake, named shots with notes, camera timeline panel, editable graph keys with bezier handles.
 - Audio import + playback/scrub sync, PNG snapshot/GLB/WebM export, deterministic PNG-sequence ZIP export.
 - Draco and KTX2 loader setup, asset size guards, dispose paths for replaced/unmounted GPU resources.
 - Terrain heightmap mesh with raise/lower/smooth + grass/dirt/rock vertex painting, configurable W/D/resolution/height, flatten, and figure snapping to terrain.
 - Instanced foliage (grass/trees/rocks) with seeded placement over terrain, quality-scaled density, and per-instance color variation.
 - Low/Medium/High presets (pixel ratio/shadow/post/foliage gating) plus adaptive FPS guard that lowers render scale and disables heavy FX when needed.
-- Shadow map size/bias controls, fog mode/density controls, and expanded Scene panel controls for all new systems.
+- Shadow map size/bias controls, fog mode/density controls, render-aspect and title/action safe-frame guides, and expanded Scene panel controls for all new systems.
+- Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 
 Still intentionally external or future work: full IK/FK + constraints, morph/facial controls, water reflections, true LOD/billboards, IndexedDB blob asset store, worker decoding, frame-accurate MP4 mux, and advanced grading/LUT.
 
@@ -50,14 +51,14 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 - [x] Asset loaders: Draco + KTX2/Basis texture support, error handling (progress/cancel still future).
 
 ### C. Motion & movie tools
-- [x] **Camera rig system:** animated camera transform/target and FOV (shake/roll still future).
+- [x] **Camera rig system:** animated camera transform/target/FOV plus roll and deterministic shake.
 - [x] **Shot system / sequencer:** shot markers/cuts with timing metadata (per-shot render settings still future).
 - [x] Editable curves/dopesheet: key edit and tangent handles for bezier (channel mute/lock still future).
 - [x] Audio: import audio track and scrub/play sync (waveform/export mux still future).
-- [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS (resolution/aspect presets still future).
+- [x] Deterministic render export: frame-by-frame PNG sequence ZIP at fixed FPS (render-aspect guide implemented; output resolution presets still future).
 - [ ] Video export upgrade: WebM robust path + optional MP4 via browser encoder when available; progress/cancel.
 - [ ] Render passes/output: beauty pass baseline, optional alpha/background override, filename/template.
-- [ ] Story metadata: scene notes, shot notes, markers/subtitle cues.
+- [x] Story metadata: scene notes, shot notes, markers/subtitle cues.
 
 ## 2) Browser & performance limits (must address)
 
@@ -86,17 +87,17 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 
 ### Phase 1 — Foundations (web-studio must-have)
 - [ ] Asset pipeline: blob/IndexedDB assets, GLB loader hardening (Draco/KTX2), size limits, dispose audit.
-- [ ] Export reliability: PNG sequence frame-stepper, resolution/aspect presets, consistent render-state hiding.
-- [ ] Camera shots: named cameras + camera keyframes + cut markers (single scene).
+- [x] Export reliability: PNG sequence frame-stepper, render-aspect guide, consistent render-state hiding (output resolution presets future).
+- [x] Camera shots: named shots + camera keyframes + cut markers with roll/shake (single scene).
 - [ ] Quality tiers: pixel ratio/shadow/post-FX presets + FPS fallback.
 - [ ] UX/data safety: project schema versioning/migrations for new features.
 
 ### Phase 2 — Cinematic look & animation usability
-- [ ] HDRI + fog + tone mapping/color grading + bloom (tiered).
-- [ ] Editable graph/dopesheet (bezier tangents, key edit).
+- [x] HDRI + fog + tone mapping/exposure + bloom/DOF (tiered; advanced grading/LUT future).
+- [x] Editable graph/dopesheet (bezier tangents, key edit).
 - [ ] Better rig controls: constraint-lite + improved IK.
 - [ ] Instanced foliage/scatter tool + terrain/water shader blocks.
-- [ ] Audio track import/scrub (preview sync).
+- [x] Audio track import/scrub (preview sync).
 
 ### Phase 3 — Character/story production bridge
 - [ ] Skinned GLB character workflow as first-class (bind/retarget/import clips/morph channels).

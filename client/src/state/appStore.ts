@@ -1,5 +1,5 @@
-import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser } from '../types/studio.types';
-import { defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain } from '../types/studio.types';
+import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue } from '../types/studio.types';
+import { defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -51,6 +51,7 @@ function defaultState(): AppState {
     cameraKeyframes: [],
     shots: [],
     activeShotId: null,
+    story: defaultStory(),
     audio: null,
     terrain: defaultTerrain(),
     foliage: [],
@@ -98,6 +99,7 @@ function snapshotState() {
     cameraKeyframes: s.cameraKeyframes,
     shots: s.shots,
     activeShotId: s.activeShotId,
+    story: s.story,
     audio: s.audio,
     terrain: s.terrain,
     foliage: s.foliage,
@@ -824,6 +826,7 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     camera,
     cameraKeyframes: state.cameraKeyframes,
     shots: state.shots,
+    story: state.story,
     audio: state.audio,
     terrain: state.terrain,
     foliage: state.foliage,
@@ -874,6 +877,8 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       shadowMapSize: (data.settings as any).shadowMapSize ?? defaultSettings().shadowMapSize,
       shadowBias: (data.settings as any).shadowBias ?? defaultSettings().shadowBias,
       snapFigureToTerrain: (data.settings as any).snapFigureToTerrain ?? defaultSettings().snapFigureToTerrain,
+      safeFramesEnabled: (data.settings as any).safeFramesEnabled ?? defaultSettings().safeFramesEnabled,
+      renderAspect: (data.settings as any).renderAspect ?? defaultSettings().renderAspect,
     } : defaultSettings(),
     nla: data.nla ? { ...defaultNla(), ...data.nla } : defaultNla(),
     physics: data.physics ? { ...defaultPhysics(), ...data.physics } : defaultPhysics(),
@@ -882,6 +887,11 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
     cameraKeyframes: Array.isArray((data as any).cameraKeyframes) ? (data as any).cameraKeyframes : [],
     shots: Array.isArray((data as any).shots) ? (data as any).shots : [],
     activeShotId: null,
+    story: (data as any).story ? {
+      sceneNotes: String((data as any).story.sceneNotes || ''),
+      markers: Array.isArray((data as any).story.markers) ? (data as any).story.markers : [],
+      cues: Array.isArray((data as any).story.cues) ? (data as any).story.cues : [],
+    } : defaultStory(),
     audio: (data as any).audio || null,
     terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
     foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],
@@ -894,7 +904,7 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
 }
 
 // ---------- Camera keyframes / shots / audio ----------
-export function upsertCameraKeyframe(time = state.currentTime, camera?: { position: [number,number,number]; target: [number,number,number]; fov?: number }) {
+export function upsertCameraKeyframe(time = state.currentTime, camera?: { position: [number,number,number]; target: [number,number,number]; fov?: number; roll?: number; shake?: number }) {
   pushHistory();
   const t = clampTime(time);
   const next = state.cameraKeyframes.map(k => ({ ...k, position: [...k.position] as [number,number,number], target: [...k.target] as [number,number,number] }));
@@ -904,9 +914,18 @@ export function upsertCameraKeyframe(time = state.currentTime, camera?: { positi
     existing.position = [...base.position] as [number,number,number];
     existing.target = [...base.target] as [number,number,number];
     existing.fov = base.fov ?? existing.fov;
+    existing.roll = base.roll ?? existing.roll;
+    existing.shake = base.shake ?? existing.shake;
   } else {
-    next.push({ id: crypto.randomUUID(), time: t, position: [...base.position] as [number,number,number], target: [...base.target] as [number,number,number], fov: base.fov ?? 45 });
+    next.push({ id: crypto.randomUUID(), time: t, position: [...base.position] as [number,number,number], target: [...base.target] as [number,number,number], fov: base.fov ?? 45, roll: base.roll, shake: base.shake });
   }
+  next.sort((a,b)=>a.time-b.time);
+  setState({ cameraKeyframes: next, dirty: true });
+}
+
+export function updateCameraKeyframe(id: string, patch: Partial<Pick<CameraKeyframe, 'time'|'fov'|'roll'|'shake'|'easing'|'bezier'>>) {
+  pushHistory();
+  const next = state.cameraKeyframes.map(k => k.id === id ? { ...k, ...patch, time: patch.time != null ? clampTime(patch.time) : k.time } : k);
   next.sort((a,b)=>a.time-b.time);
   setState({ cameraKeyframes: next, dirty: true });
 }
@@ -914,21 +933,18 @@ export function removeCameraKeyframe(id: string) {
   pushHistory();
   setState({ cameraKeyframes: state.cameraKeyframes.filter(k => k.id !== id), dirty: true });
 }
-export function sampleCameraAt(time: number): { position: [number,number,number]; target: [number,number,number]; fov: number } | null {
+export function sampleCameraAt(time: number): { position: [number,number,number]; target: [number,number,number]; fov: number; roll: number; shake: number } | null {
   const frames = [...state.cameraKeyframes].sort((a,b)=>a.time-b.time);
+  const pick = (f: CameraKeyframe) => ({ position: [...f.position] as [number,number,number], target: [...f.target] as [number,number,number], fov: f.fov ?? 45, roll: f.roll ?? 0, shake: f.shake ?? 0 });
   if (!frames.length) return null;
-  if (frames.length === 1 || time <= frames[0].time) {
-    const f = frames[0]; return { position: [...f.position] as any, target: [...f.target] as any, fov: f.fov ?? 45 };
-  }
-  if (time >= frames[frames.length-1].time) {
-    const f = frames[frames.length-1]; return { position: [...f.position] as any, target: [...f.target] as any, fov: f.fov ?? 45 };
-  }
+  if (frames.length === 1 || time <= frames[0].time) return pick(frames[0]);
+  if (time >= frames[frames.length-1].time) return pick(frames[frames.length-1]);
   let a = frames[0], b = frames[frames.length-1];
   for (let i=0;i<frames.length-1;i++){ if (time>=frames[i].time && time<=frames[i+1].time){ a=frames[i]; b=frames[i+1]; break; } }
   const span = b.time-a.time;
   const t = applyEasing(span<=0?0:(time-a.time)/span, (b.easing||a.easing||state.settings.interpolation) as any, b.bezier||a.bezier);
   const lerp3 = (A:number[],B:number[]) => [lerp(A[0],B[0],t), lerp(A[1],B[1],t), lerp(A[2],B[2],t)] as [number,number,number];
-  return { position: lerp3(a.position,b.position), target: lerp3(a.target,b.target), fov: lerp(a.fov ?? 45, b.fov ?? 45, t) };
+  return { position: lerp3(a.position,b.position), target: lerp3(a.target,b.target), fov: lerp(a.fov ?? 45, b.fov ?? 45, t), roll: lerp(a.roll ?? 0, b.roll ?? 0, t), shake: lerp(a.shake ?? 0, b.shake ?? 0, t) };
 }
 export function addShot(name?: string) {
   pushHistory();
@@ -941,6 +957,32 @@ export function removeShot(id: string) {
   setState({ shots, activeShotId: state.activeShotId === id ? (shots[0]?.id ?? null) : state.activeShotId, dirty: true });
 }
 export function setActiveShot(id: string | null) { setState({ activeShotId: id }); }
+export function setShotNotes(id: string, notes: string) {
+  setState({ shots: state.shots.map(s => s.id === id ? { ...s, notes } : s), dirty: true });
+}
+
+export function setSceneNotes(notes: string) { setState({ story: { ...state.story, sceneNotes: notes }, dirty: true }); }
+export function addStoryMarker(marker: Omit<StoryMarker, 'id'>) {
+  setState({ story: { ...state.story, markers: [...state.story.markers, { id: crypto.randomUUID(), ...marker }].sort((a,b)=>a.time-b.time) }, dirty: true });
+}
+export function updateStoryMarker(id: string, patch: Partial<Omit<StoryMarker, 'id'>>) {
+  const markers = state.story.markers.map(m => m.id === id ? { ...m, ...patch } : m).sort((a,b)=>a.time-b.time);
+  setState({ story: { ...state.story, markers }, dirty: true });
+}
+export function removeStoryMarker(id: string) {
+  setState({ story: { ...state.story, markers: state.story.markers.filter(m => m.id !== id) }, dirty: true });
+}
+export function addSubtitleCue(cue: Omit<SubtitleCue, 'id'>) {
+  setState({ story: { ...state.story, cues: [...state.story.cues, { id: crypto.randomUUID(), ...cue }].sort((a,b)=>a.start-b.start) }, dirty: true });
+}
+export function updateSubtitleCue(id: string, patch: Partial<Omit<SubtitleCue, 'id'>>) {
+  const cues = state.story.cues.map(c => c.id === id ? { ...c, ...patch } : c).sort((a,b)=>a.start-b.start);
+  setState({ story: { ...state.story, cues }, dirty: true });
+}
+export function removeSubtitleCue(id: string) {
+  setState({ story: { ...state.story, cues: state.story.cues.filter(c => c.id !== id) }, dirty: true });
+}
+
 export function setAudio(audio: AppState['audio']) { pushHistory(); setState({ audio, dirty: true }); }
 
 export function setTerrain(patch: Partial<AppState['terrain']>) { setState({ terrain: { ...state.terrain, ...patch }, dirty: true }); }

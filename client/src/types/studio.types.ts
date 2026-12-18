@@ -197,6 +197,7 @@ export interface CollabState {
 }
 
 export type QualityPreset = 'low' | 'medium' | 'high';
+export type RenderAspect = 'free' | '16:9' | '4:3' | '1:1' | '2.39:1';
 
 export interface FogSettings {
   enabled: boolean;
@@ -251,6 +252,8 @@ export interface CameraKeyframe {
   position: [number, number, number];
   target: [number, number, number];
   fov?: number;
+  roll?: number; // radians, applied after look-at
+  shake?: number; // positional jitter amplitude in world units
   easing?: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step' | 'bezier';
   bezier?: [number, number, number, number];
 }
@@ -260,6 +263,31 @@ export interface CameraShot {
   name: string;
   cameraTime: number;
   duration: number;
+  notes?: string;
+}
+
+export interface StoryMarker {
+  id: string;
+  time: number;
+  label: string;
+  note?: string;
+}
+
+export interface SubtitleCue {
+  id: string;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface StoryData {
+  sceneNotes: string;
+  markers: StoryMarker[];
+  cues: SubtitleCue[];
+}
+
+export function defaultStory(): StoryData {
+  return { sceneNotes: '', markers: [], cues: [] };
 }
 
 export interface AudioTrack {
@@ -291,6 +319,8 @@ export interface SceneSettings {
   autoKeyEnabled: boolean;
   snapFigureToTerrain: boolean;
   adaptiveQuality: boolean;
+  safeFramesEnabled: boolean;
+  renderAspect: RenderAspect;
   fps: number;
   quality: QualityPreset;
   fog: FogSettings;
@@ -307,6 +337,7 @@ export interface SceneData {
   camera?: { position: [number, number, number]; target: [number, number, number] };
   cameraKeyframes?: CameraKeyframe[];
   shots?: CameraShot[];
+  story?: StoryData;
   audio?: AudioTrack | null;
   terrain?: TerrainSettings;
   foliage?: FoliageSystem[];
@@ -366,6 +397,7 @@ export interface AppState {
   cameraKeyframes: CameraKeyframe[];
   shots: CameraShot[];
   activeShotId: string | null;
+  story: StoryData;
   audio: AudioTrack | null;
   terrain: TerrainSettings;
   foliage: FoliageSystem[];
@@ -414,6 +446,8 @@ export function defaultSettings(): SceneSettings {
     autoKeyEnabled: true,
     snapFigureToTerrain: false,
     adaptiveQuality: true,
+    safeFramesEnabled: false,
+    renderAspect: '16:9',
     fps: 30,
     quality: 'high',
     fog: { enabled: false, color: '#0b0d12', near: 8, far: 35, mode: 'linear', density: 0.02 },

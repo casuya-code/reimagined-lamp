@@ -23,6 +23,17 @@ export function mountScenePanel(root: HTMLElement) {
         </select>
       </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-adaptive-quality /> Adaptive quality (auto FPS guard)</label>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-safe-frames /> Safe frames (title/action guides)</label>
+      <div class="axis-grid" style="margin-bottom:8px;">
+        <label>Render aspect</label>
+        <select data-render-aspect>
+          <option value="free">Free (viewport)</option>
+          <option value="16:9">16:9</option>
+          <option value="4:3">4:3</option>
+          <option value="1:1">1:1</option>
+          <option value="2.39:1">2.39:1</option>
+        </select>
+      </div>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-limits /> Enforce joint limits</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-grid /> Show grid</label>
       <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-shadows /> Shadows</label>
@@ -200,6 +211,10 @@ export function mountScenePanel(root: HTMLElement) {
   quality.addEventListener('change', () => updateSettings({ quality: quality.value as any }));
   const adaptiveQuality = panel.querySelector<HTMLInputElement>('[data-adaptive-quality]')!;
   adaptiveQuality.addEventListener('change', () => updateSettings({ adaptiveQuality: adaptiveQuality.checked }));
+  const safeFrames = panel.querySelector<HTMLInputElement>('[data-safe-frames]')!;
+  safeFrames.addEventListener('change', () => updateSettings({ safeFramesEnabled: safeFrames.checked }));
+  const renderAspect = panel.querySelector<HTMLSelectElement>('[data-render-aspect]')!;
+  renderAspect.addEventListener('change', () => updateSettings({ renderAspect: renderAspect.value as any }));
   const hdriEnabled = panel.querySelector<HTMLInputElement>('[data-hdri-enabled]')!;
   const hdriBg = panel.querySelector<HTMLInputElement>('[data-hdri-bg]')!;
   const hdriIntensity = panel.querySelector<HTMLInputElement>('[data-hdri-intensity]')!;
@@ -370,6 +385,8 @@ export function mountScenePanel(root: HTMLElement) {
     if (document.activeElement !== exposureN) exposureN.value = String(st.exposure);
     if (document.activeElement !== quality) quality.value = st.quality || 'high';
     adaptiveQuality.checked = st.adaptiveQuality !== false;
+    safeFrames.checked = !!st.safeFramesEnabled;
+    if (document.activeElement !== renderAspect) renderAspect.value = st.renderAspect || '16:9';
     limits.checked = st.enforceJointLimits;
     grid.checked = st.gridVisible;
     shadows.checked = st.shadowsEnabled;

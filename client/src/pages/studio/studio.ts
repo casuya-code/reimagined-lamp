@@ -34,6 +34,7 @@ import { mountCollabPanel } from '../../components/collabPanel';
 import { mountWeightPaintPanel } from '../../components/weightPaintPanel';
 import { mountMaterialPanel } from '../../components/materialPanel';
 import { mountCameraTimelinePanel } from '../../components/cameraTimelinePanel';
+import { mountStoryCue, mountStoryPanel } from '../../components/storyPanel';
 import { requireSessionOrRedirect } from '../../utils/authGuard';
 import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
@@ -574,6 +575,7 @@ export async function mountStudio(root: HTMLElement) {
         <button class="ghost small" data-action="toggle-skin" title="Skin/Weight paint">Skin</button>
         <button class="ghost small" data-action="toggle-mat" title="PBR material">Mat</button>
         <button class="ghost small" data-action="toggle-cam" title="Camera/shots timeline">CamTL</button>
+        <button class="ghost small" data-action="toggle-story" title="Story notes, markers and subtitles">Story</button>
       </div>
       <div class="toolbar-group">
         <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">CamK</button>
@@ -603,6 +605,9 @@ export async function mountStudio(root: HTMLElement) {
         <li><b>Phys</b>: rigid bodies, gravity, constraints, bake.</li>
         <li><b>Skin</b>: skinned mesh, weight paint, bind/retarget.</li>
         <li><b>Mat</b>: PBR maps, UV transform, presets.</li>
+        <li><b>CamTL</b>: camera keys, shots, roll/shake.</li>
+        <li><b>Story</b>: scene/shot notes, beat markers, subtitle cues.</li>
+        <li><b>Scene</b>: render aspect and title/action safe frames.</li>
         <li><b>Plug/Collab</b>: plugins and live scene sync.</li>
         <li><b>Shortcuts</b>: Ctrl+Z/Y undo/redo, Space play (timeline).</li>
       </ul>
@@ -694,6 +699,8 @@ export async function mountStudio(root: HTMLElement) {
   const weightPaintPanel = mountWeightPaintPanel(overlay);
   const materialPanel = mountMaterialPanel(overlay);
   const cameraTimelinePanel = mountCameraTimelinePanel(overlay);
+  const storyPanel = mountStoryPanel(overlay);
+  const updateStoryCue = mountStoryCue(overlay);
 
   // Skinned figure (bound mesh) - optional overlay driven by skin.enabled
   const skinned = buildSkinnedFigure(getState().settings.figure.color);
@@ -708,6 +715,52 @@ export async function mountStudio(root: HTMLElement) {
   const inspectorPanel = overlay.querySelector<HTMLElement>('.inspector');
   const hierarchyPanel = overlay.querySelector<HTMLElement>('.hierarchy-panel');
   const scenePanel = overlay.querySelector<HTMLElement>('.scene-panel');
+
+  // Render-aspect and title/action safe-frame guides (DOM overlay, not baked into exports).
+  const ASPECT_RATIOS: Record<string, number | null> = { free: null, '16:9': 16 / 9, '4:3': 4 / 3, '1:1': 1, '2.39:1': 2.39 };
+  const guides = document.createElement('div');
+  guides.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;display:none;';
+  guides.innerHTML = `
+    <div data-aspect-frame style="position:absolute;border:1px solid rgba(122,171,255,.75);box-shadow:0 0 0 9999px rgba(0,0,0,.42);display:none;"></div>
+    <div data-safe-title style="position:absolute;border:1px dashed rgba(255,255,255,.45);display:none;"></div>
+    <div data-safe-action style="position:absolute;border:1px dashed rgba(255,92,128,.6);display:none;"></div>
+    <div data-guide-label style="position:absolute;left:50%;top:8px;transform:translateX(-50%);padding:3px 8px;border-radius:4px;background:rgba(5,8,14,.72);color:#dfe6ff;font:10px/1.4 ui-monospace,monospace;letter-spacing:.04em;white-space:nowrap;"></div>`;
+  container.appendChild(guides);
+  const aspectFrame = guides.querySelector<HTMLElement>('[data-aspect-frame]')!;
+  const safeTitle = guides.querySelector<HTMLElement>('[data-safe-title]')!;
+  const safeAction = guides.querySelector<HTMLElement>('[data-safe-action]')!;
+  const guideLabel = guides.querySelector<HTMLElement>('[data-guide-label]')!;
+  function placeGuide(el: HTMLElement, x: number, y: number, w: number, h: number, show: boolean) {
+    el.style.display = show ? '' : 'none';
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+    el.style.width = `${Math.round(w)}px`;
+    el.style.height = `${Math.round(h)}px`;
+  }
+  function syncGuides() {
+    const s = getState().settings;
+    const ratio = ASPECT_RATIOS[s.renderAspect || 'free'] ?? null;
+    const safeOn = !!s.safeFramesEnabled;
+    if (ratio == null && !safeOn) { guides.style.display = 'none'; return; }
+    guides.style.display = '';
+    const vw = container.clientWidth || window.innerWidth;
+    const vh = container.clientHeight || window.innerHeight;
+    let x = 0, y = 0, w = vw, h = vh;
+    if (ratio != null) {
+      if (vw / vh > ratio) { h = vh; w = vh * ratio; x = (vw - w) / 2; }
+      else { w = vw; h = vw / ratio; y = (vh - h) / 2; }
+    }
+    placeGuide(aspectFrame, x, y, w, h, ratio != null);
+    const inner = (scale: number) => ({ x: x + w * (1 - scale) / 2, y: y + h * (1 - scale) / 2, w: w * scale, h: h * scale });
+    const title = inner(0.9);
+    const action = inner(0.8);
+    placeGuide(safeTitle, title.x, title.y, title.w, title.h, safeOn);
+    placeGuide(safeAction, action.x, action.y, action.w, action.h, safeOn);
+    guideLabel.textContent = `${ratio == null ? 'Viewport' : s.renderAspect}${safeOn ? ' · 90% title / 80% action' : ''}`;
+    guideLabel.style.top = `${Math.max(4, y + 6)}px`;
+  }
+  syncGuides();
+  window.addEventListener('resize', syncGuides);
 
   const rgbeLoader = new RGBELoader();
   const pmrem = new THREE.PMREMGenerator(ctx.renderer);
@@ -1117,6 +1170,9 @@ export async function mountStudio(root: HTMLElement) {
     weightPaintPanel.render();
     materialPanel.render();
     cameraTimelinePanel.render();
+    storyPanel.render();
+    updateStoryCue(getState().currentTime);
+    syncGuides();
     syncPanels();
     syncSelectionRing();
     syncGizmo();
@@ -1168,17 +1224,31 @@ export async function mountStudio(root: HTMLElement) {
     }
   }
 
-  function applyCameraFromState(force = false) {
-    const s = getState();
-    const cam = (window as any).__studioSampleCameraAt ? (window as any).__studioSampleCameraAt(s.currentTime) : sampleCameraAt(s.currentTime);
-    if (!cam) return;
-    // Only drive camera automatically during playback or when forced (shot jump), to avoid fighting orbit controls.
-    if (!force && !s.playing) return;
+  type CameraSample = NonNullable<ReturnType<typeof sampleCameraAt>>;
+  function applyCameraSample(cam: CameraSample, time: number) {
     ctx.camera.position.set(cam.position[0], cam.position[1], cam.position[2]);
     rig.controls.target.set(cam.target[0], cam.target[1], cam.target[2]);
     ctx.camera.fov = cam.fov || 45;
     ctx.camera.updateProjectionMatrix();
+    // Let orbit controls resolve look-at first, then layer cinematic roll/shake.
     rig.controls.update();
+    if (cam.roll) ctx.camera.rotateZ(cam.roll);
+    const amp = Math.max(0, cam.shake || 0);
+    if (amp > 0) {
+      const phase = time * 42;
+      const jitterX = (Math.sin(phase * 1.37) + Math.sin(phase * 3.11) * 0.5) / 1.5;
+      const jitterY = (Math.cos(phase * 1.61) + Math.sin(phase * 2.73) * 0.5) / 1.5;
+      ctx.camera.translateX(jitterX * amp);
+      ctx.camera.translateY(jitterY * amp);
+    }
+  }
+  function applyCameraFromState(force = false) {
+    const s = getState();
+    const cam: CameraSample | null = (window as any).__studioSampleCameraAt ? (window as any).__studioSampleCameraAt(s.currentTime) : sampleCameraAt(s.currentTime);
+    if (!cam) return;
+    // Only drive camera automatically during playback or when forced (shot jump), to avoid fighting orbit controls.
+    if (!force && !s.playing) return;
+    applyCameraSample(cam, s.currentTime);
   }
   // expose for minimal coupling
   (window as any).__studioSampleCameraAt = sampleCameraAt;
@@ -1315,6 +1385,9 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="toggle-cam"]')?.addEventListener('click', () => {
     cameraTimelinePanel.panel.style.display = cameraTimelinePanel.panel.style.display === 'none' ? '' : 'none';
   });
+  topbar.querySelector('[data-action="toggle-story"]')?.addEventListener('click', () => {
+    storyPanel.panel.style.display = storyPanel.panel.style.display === 'none' ? '' : 'none';
+  });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
     toast('Camera keyframe added');
@@ -1327,6 +1400,7 @@ export async function mountStudio(root: HTMLElement) {
     const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
     exporting = true;
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
+    applyCameraFromState(true);
     renderFrame();
     exportCanvasPng(ctx.renderer.domElement, safeName(getState().projectTitle));
     exporting = false;
@@ -1648,6 +1722,9 @@ export async function mountStudio(root: HTMLElement) {
   weightPaintPanel.render();
   materialPanel.render();
   cameraTimelinePanel.render();
+  storyPanel.render();
+  updateStoryCue(getState().currentTime);
+  syncGuides();
   syncSelectionRing();
   syncGizmo();
   syncOnionSkins();
@@ -1689,6 +1766,7 @@ export async function mountStudio(root: HTMLElement) {
     audioEl.pause();
     audioEl.src = '';
     window.removeEventListener('resize', syncComposerSize);
+    window.removeEventListener('resize', syncGuides);
     bokehPass?.dispose?.();
     (composer as any)?.dispose?.();
     if (hdriTex) { try { hdriTex.dispose(); } catch {} }
