@@ -66,6 +66,13 @@ const NODE_PORTS: Record<string, { ins: Record<string,PortType>; outs: Record<st
   CirclePoints: { ins: { count:'float', radius:'float' }, outs: { points:'any', value:'float' } },
   CurveCirclePoints: { ins: { count:'float', radius:'float' }, outs: { points:'any', value:'float' } },
   MeshCubePoints: { ins: { count:'float', size:'float' }, outs: { points:'any', value:'float' } },
+  MeshCube: { ins: { size:'float' }, outs: { mesh:'any', points:'any', value:'float' } },
+  MeshPlane: { ins: { size:'float' }, outs: { mesh:'any', points:'any', value:'float' } },
+  MeshToPoints: { ins: { mesh:'any' }, outs: { points:'any', value:'float' } },
+  PointsToMesh: { ins: { points:'any' }, outs: { mesh:'any', points:'any', value:'float' } },
+  TransformMesh: { ins: { mesh:'any', dx:'float', dy:'float', dz:'float' }, outs: { mesh:'any', points:'any', value:'float' } },
+  MeshMerge: { ins: { a:'any', b:'any' }, outs: { mesh:'any', points:'any', value:'float' } },
+  CurveToMesh: { ins: { curve:'any', profile:'any', radius:'float' }, outs: { mesh:'any', points:'any', value:'float' } },
   MergePoints: { ins: { a:'any', b:'any' }, outs: { points:'any', value:'float' } },
   AlignPointsToDirection: { ins: { points:'any', dx:'float', dy:'float', dz:'float' }, outs: { points:'any', value:'float' } },
   ResamplePoints: { ins: { points:'any', step:'float' }, outs: { points:'any', value:'float' } },
@@ -107,7 +114,9 @@ export function mountNodeGraphPanel(root: HTMLElement) {
         <button class="ghost small" data-template-geom>Geom Template</button>
         <button class="ghost small" data-template-geoanim>Geo+Anim</button>
         <button class="ghost small" data-template-attrgeo>Attr Geo</button>
+        <button class="ghost small" data-template-mesh>Mesh Ops</button>
         <button class="ghost small" data-layout>Auto Layout</button>
+        <button class="ghost small" data-validate>Validate</button>
         <button class="ghost small danger-text" data-clear>Clear</button>
         <span class="muted small" data-status></span>
       </div>
@@ -206,6 +215,13 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if (type === 'RandomRotatePoints') { props.amount = 6.283; props.seed = 1; }
     if (type === 'CurveCirclePoints') { props.count = 16; props.radius = 2; }
     if (type === 'MeshCubePoints') { props.count = 4; props.size = 1; }
+    if (type === 'MeshCube') { props.size = 1; }
+    if (type === 'MeshPlane') { props.size = 2; }
+    if (type === 'TransformMesh') { props.dx=0; props.dy=0; props.dz=0; props.sx=1; props.sy=1; props.sz=1; props.ry=0; }
+    if (type === 'CurveToMesh') { props.radius = 0.2; }
+    if (type === 'ExtrudeMesh') { props.amount = 0.5; }
+    if (type === 'BevelMesh') { props.amount = 0.15; }
+    if (type === 'Group') { props.groupId = ''; }
     if (type === 'AlignPointsToDirection') { props.dx = 0; props.dy = 0; props.dz = 1; }
     if (type === 'ResamplePoints') { props.step = 2; }
     if (type === 'SetPointAttribute') { props.name = 'attr'; props.value = 1; }
@@ -282,6 +298,41 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     addGraphEdge(rr,'points',out,'points');
     status.textContent = 'Attr Geo template added (CurveCircle->Attribute->Offset->Rotate->Instance). Set prop and Apply.';
   });
+  panel.querySelector('[data-template-mesh]')?.addEventListener('click', () => {
+    const propId = getState().selectedPropId || '';
+    const a = addGraphNode('MeshCube', { size: 1.2 });
+    const b = addGraphNode('MeshCube', { size: 0.8 });
+    const t = addGraphNode('TransformMesh', { dx: 0.6, dy: 0.4, dz: 0, ry: 0.5, sx:1, sy:1, sz:1 });
+    const u = addGraphNode('BooleanUnion', {});
+    const ex = addGraphNode('ExtrudeMesh', { amount: 0.4 });
+    const bv = addGraphNode('BevelMesh', { amount: 0.08 });
+    const tp = addGraphNode('MeshToPoints', {});
+    const out = addGraphNode('InstanceOnPoints', { propId });
+    addGraphEdge(b,'mesh',t,'mesh');
+    addGraphEdge(a,'mesh',u,'a');
+    addGraphEdge(t,'mesh',u,'b');
+    addGraphEdge(u,'mesh',ex,'mesh');
+    addGraphEdge(ex,'mesh',bv,'mesh');
+    addGraphEdge(bv,'mesh',tp,'mesh');
+    addGraphEdge(tp,'points',out,'points');
+    status.textContent = 'Mesh Ops template added (Cube+Cube->Union->Extrude->Bevel->Points->Instances).';
+  });
+  panel.querySelector('[data-validate]')?.addEventListener('click', () => {
+    const g:any = (getState() as any).graph; if (!g) { status.textContent='No graph.'; return; }
+    const issues:string[] = [];
+    const known = new Set(Object.keys(NODE_PORTS));
+    const ids = new Set((g.nodes||[]).map((n:any)=>n.id));
+    for (const n of (g.nodes||[])) {
+      if (!known.has(n.type)) issues.push('Unknown node type: ' + n.type);
+      if ((n.type==='InstanceOnPoints' || n.type==='SetPropPosition' || n.type==='SetPropRotationY') && !n.props?.propId) issues.push(n.type + ' missing propId');
+      if ((n.type==='PathSample' || n.type==='DistributeOnPathInstances' || n.type==='DistributePointsOnPath' || n.type==='FollowPath') && !n.props?.pathId) issues.push(n.type + ' missing pathId');
+    }
+    for (const e of (g.edges||[])) { if (!ids.has(e.fromNode) || !ids.has(e.toNode)) issues.push('Dangling edge'); }
+    const visiting = new Set<string>(); const visited = new Set<string>();
+    const hasCycle = (id:string):boolean => { if(visiting.has(id)) return true; if(visited.has(id)) return false; visiting.add(id); for(const e of (g.edges||[])) if(e.fromNode===id && hasCycle(e.toNode)) return true; visiting.delete(id); visited.add(id); return false; };
+    for (const n of (g.nodes||[])) if (hasCycle(n.id)) { issues.push('Cycle detected'); break; }
+    status.textContent = issues.length ? ('Validation: ' + issues.slice(0,4).join(' | ') + (issues.length>4 ? (' (+' + (issues.length-4) + ')') : '')) : ('Validation OK (' + (g.nodes||[]).length + ' nodes, ' + (g.edges||[]).length + ' edges)');
+  });
   panel.querySelector('[data-layout]')?.addEventListener('click', () => {
     const g:any = (getState() as any).graph; if (!g?.nodes?.length) return;
     const cols = Math.max(1, Math.ceil(Math.sqrt(g.nodes.length)));
@@ -352,6 +403,10 @@ export function mountNodeGraphPanel(root: HTMLElement) {
     if ((n.type === 'Noise1D') && seedValInput.value!=='') p.seed = Number(seedValInput.value);
     if (n.type === 'PingPong' && propNameInput.value!=='') p.length = Number(propNameInput.value);
     if (n.type === 'Mix' && constValInput.value!=='') p.t = Number(constValInput.value);
+    if ((n.type === 'MeshCube' || n.type === 'MeshPlane' || n.type === 'CurveToMesh') && radiusValInput.value!=='') { if (n.type==='CurveToMesh') p.radius = Number(radiusValInput.value); else p.size = Number(radiusValInput.value); }
+    if ((n.type === 'ExtrudeMesh' || n.type === 'BevelMesh') && constValInput.value!=='') p.amount = Number(constValInput.value);
+    if (n.type === 'TransformMesh') { if (constValInput.value!=='') p.dx = Number(constValInput.value); if (bValInput.value!=='') p.dy = Number(bValInput.value); if (seedValInput.value!=='') p.dz = Number(seedValInput.value); if (radiusValInput.value!=='') p.ry = Number(radiusValInput.value); }
+    if (n.type === 'Group' && targetInput.value!=='') p.groupId = targetInput.value;
     updateGraphNode(selectedNodeId, { props: p }, { history: true });
   });
 
@@ -568,7 +623,8 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       if (sel.type === 'Oscillator') v = sel.props?.amplitude;
       else if (sel.type === 'Remap') v = sel.props?.inMin;
       else if (sel.type === 'MultiplyAdd') v = sel.props?.a;
-      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection') v = sel.props?.dx;
+      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection' || sel.type === 'TransformMesh') v = sel.props?.dx;
+      else if (sel.type === 'ExtrudeMesh' || sel.type === 'BevelMesh') v = sel.props?.amount ?? 0.2;
       else if (sel.type === 'SetPointAttribute') v = sel.props?.value ?? 1;
       else if (sel.type === 'OffsetByAttribute') v = sel.props?.scale ?? 1;
       else if (sel.type === 'Mix') v = sel.props?.t ?? 0.5;
@@ -578,10 +634,10 @@ export function mountNodeGraphPanel(root: HTMLElement) {
       let v: any = sel.props?.b ?? sel.props?.min ?? 0;
       if (sel.type === 'Oscillator') v = sel.props?.frequency;
       else if (sel.type === 'Remap') v = sel.props?.inMax;
-      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection') v = sel.props?.dy;
+      else if (sel.type === 'TransformPoints' || sel.type === 'AlignPointsToDirection' || sel.type === 'TransformMesh') v = sel.props?.dy;
       bValInput.value = String(v ?? 0);
     }
-    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || sel.props?.axis || '';
+    if (sel && document.activeElement !== targetInput) targetInput.value = sel.props?.target || sel.props?.pathId || sel.props?.light || sel.props?.title || sel.props?.text || sel.props?.axis || sel.props?.groupId || '';
     if (sel && document.activeElement !== propNameInput) propNameInput.value = sel.props?.property || sel.props?.name || (sel.type === 'Remap' ? `${sel.props?.outMin ?? 0},${sel.props?.outMax ?? 1}` : ((sel?.type==='GridInstances'||sel?.type==='GridPoints') ? String(sel.props?.spacing ?? 1.5) : (sel?.type==='Backdrop' ? `${sel.props?.w ?? 260},${sel.props?.h ?? 140}` : (sel?.type==='MultiplyAdd' ? String(sel.props?.factor ?? 1) : (sel?.type==='Saw' ? String(sel.props?.period ?? 1) : (sel?.type==='Noise1D'||sel?.type==='AbsSine' ? String(sel.props?.frequency ?? 1) : (sel?.type==='PingPong' ? String(sel.props?.length ?? 1) : '')))))));
     if (sel && document.activeElement !== countValInput) countValInput.value = String(sel.props?.count ?? sel.props?.nx ?? sel.props?.step ?? (sel.type==='RandomRotatePoints' ? (sel.props?.amount ?? '') : ''));
     if (sel && document.activeElement !== radiusValInput) radiusValInput.value = String(sel.props?.radius ?? sel.props?.ny ?? sel.props?.ry ?? sel.props?.size ?? '');

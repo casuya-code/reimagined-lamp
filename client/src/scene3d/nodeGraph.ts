@@ -1,5 +1,90 @@
 import type { NodeGraph } from '../types/studio.types';
 
+type Vec3 = [number, number, number];
+type Mesh = { kind:'mesh'; vertices: Vec3[]; faces: number[][]; attrs?: Record<string, any> };
+const makeMesh = (vertices: Vec3[] = [], faces: number[][] = [], attrs: Record<string, any> = {}): Mesh => ({ kind:'mesh', vertices, faces, attrs });
+const cloneMesh = (m: Mesh): Mesh => ({ kind:'mesh', vertices: m.vertices.map(v=>[v[0],v[1],v[2]] as Vec3), faces: m.faces.map(f=>[...f]), attrs: JSON.parse(JSON.stringify(m.attrs||{})) });
+const meshToPoints = (m: any): any[] => {
+  if (!m) return [];
+  if (Array.isArray(m)) return m;
+  if (m.kind === 'mesh' && Array.isArray(m.vertices)) return m.vertices.map((v:Vec3)=>({ position:[v[0],v[1],v[2]], rotation:[0,0,0], scale:[1,1,1] }));
+  return [];
+};
+const pointsToMesh = (pts: any[]): Mesh => makeMesh((pts||[]).map((p:any)=>[(p.position?.[0]??0),(p.position?.[1]??0),(p.position?.[2]??0)] as Vec3), (pts||[]).length>=3 ? [pts.map((_:any,i:number)=>i)] : []);
+const transformMesh = (m: Mesh, dx=0,dy=0,dz=0,sx=1,sy=1,sz=1, ry=0): Mesh => {
+  const c=Math.cos(ry), s=Math.sin(ry);
+  return makeMesh(m.vertices.map(v=>{ const x=v[0]*sx, y=v[1]*sy, z=v[2]*sz; const rx=x*c+z*s; const rz=-x*s+z*c; return [rx+dx, y+dy, rz+dz] as Vec3; }), m.faces.map(f=>[...f]), JSON.parse(JSON.stringify(m.attrs||{})));
+};
+const mergeMeshes = (a?: Mesh|null, b?: Mesh|null): Mesh => {
+  const A=a?cloneMesh(a):makeMesh(); const B=b?cloneMesh(b):makeMesh();
+  const off=A.vertices.length;
+  A.vertices.push(...B.vertices);
+  A.faces.push(...B.faces.map(f=>f.map(i=>i+off)));
+  A.attrs = { ...(A.attrs||{}), ...(B.attrs||{}) };
+  return A;
+};
+const extrudeMesh = (m: Mesh, amount=0.5): Mesh => {
+  const base = cloneMesh(m);
+  if (!base.faces.length || !base.vertices.length) {
+    // extrude point cloud into vertical lines-as-points mesh
+    const top = base.vertices.map(v=>[v[0], v[1]+amount, v[2]] as Vec3);
+    return makeMesh([...base.vertices, ...top], base.vertices.map((_,i)=>[i, i+base.vertices.length]));
+  }
+  const off = base.vertices.length;
+  const topVerts = base.vertices.map(v=>[v[0], v[1]+amount, v[2]] as Vec3);
+  const out = makeMesh([...base.vertices, ...topVerts], []);
+  // top faces + side faces
+  for (const f of base.faces) {
+    out.faces.push([...f]); // bottom
+    const top = f.map(i=>i+off);
+    out.faces.push([...top].reverse()); // top
+    for (let i=0;i<f.length;i++) {
+      const a=f[i], b=f[(i+1)%f.length], b2=b+off, a2=a+off;
+      out.faces.push([a,b,b2,a2]);
+    }
+  }
+  return out;
+};
+const bevelMesh = (m: Mesh, amount=0.1): Mesh => {
+  // simple vertex chamfer: move each vertex of each face toward face center, create new faces
+  const out = makeMesh([], [], JSON.parse(JSON.stringify(m.attrs||{})));
+  const addV = (v:Vec3)=>{ out.vertices.push(v); return out.vertices.length-1; };
+  for (const f of m.faces) {
+    if (f.length < 3) continue;
+    const pts = f.map(i=>m.vertices[i]).filter(Boolean) as Vec3[];
+    const c = pts.reduce((acc,v)=>[acc[0]+v[0]/pts.length,acc[1]+v[1]/pts.length,acc[2]+v[2]/pts.length] as Vec3, [0,0,0] as Vec3);
+    const ni = pts.map(v=> addV([v[0]+(c[0]-v[0])*amount, v[1]+(c[1]-v[1])*amount, v[2]+(c[2]-v[2])*amount] as Vec3));
+    out.faces.push(ni);
+  }
+  // if no faces, bevel points by shrinking toward origin
+  if (!m.faces.length) out.vertices = m.vertices.map(v=>[v[0]*(1-amount), v[1]*(1-amount), v[2]*(1-amount)] as Vec3);
+  return out;
+};
+const curveToMesh = (curvePts: any[], profilePts: any[], radius=0.2): Mesh => {
+  const curve = (curvePts||[]).map((p:any)=>p.position || [0,0,0]);
+  const profile = (profilePts&&profilePts.length?profilePts:[{position:[radius,0,0]},{position:[0,0,radius]},{position:[-radius,0,0]},{position:[0,0,-radius]}]).map((p:any)=>p.position||[0,0,0]);
+  const verts: Vec3[] = [];
+  const faces: number[][] = [];
+  for (let i=0;i<curve.length;i++) {
+    const p = curve[i]; const n = curve[Math.min(curve.length-1,i+1)] || p; const t = [n[0]-p[0], n[1]-p[1], n[2]-p[2]];
+    const len = Math.hypot(t[0],t[1],t[2]) || 1;
+    const yaw = Math.atan2(t[0], t[2]||0.0001);
+    const cy=Math.cos(yaw), sy=Math.sin(yaw);
+    for (const pr of profile) {
+      const x=pr[0]*cy + pr[2]*sy; const z=-pr[0]*sy + pr[2]*cy;
+      verts.push([p[0]+x, p[1]+(pr[1]||0), p[2]+z]);
+    }
+    if (i>0) {
+      const a0=(i-1)*profile.length, b0=i*profile.length;
+      for (let j=0;j<profile.length;j++){
+        const j2=(j+1)%profile.length;
+        faces.push([a0+j, b0+j, b0+j2, a0+j2]);
+      }
+    }
+  }
+  return makeMesh(verts, faces);
+};
+
 type EvalContext = {
   time: number;
   frame: number;
@@ -292,7 +377,55 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
       case 'CurveCirclePoints': {
         const count=Math.max(3,Math.floor(Number(ins.count ?? p.count ?? 16))); const radius=Number(ins.radius ?? p.radius ?? 2);
         const pts:any[]=[]; for(let i=0;i<count;i++){ const a=(i/count)*Math.PI*2; pts.push({ position:[Math.cos(a)*radius,0,Math.sin(a)*radius], rotation:[0,-a,0], scale:[1,1,1] }); }
+        out.points = pts; out.curve = pts; out.value = pts.length; break;
+      }
+      case 'MeshCube': {
+        const size = Number(ins.size ?? p.size ?? 1);
+        const s=size/2;
+        const v:Vec3[]=[[-s,-s,-s],[s,-s,-s],[s,s,-s],[-s,s,-s],[-s,-s,s],[s,-s,s],[s,s,s],[-s,s,s]];
+        const f=[[0,1,2,3],[4,5,6,7],[0,1,5,4],[2,3,7,6],[1,2,6,5],[0,3,7,4]];
+        out.mesh = makeMesh(v,f,{type:'cube'});
+        out.points = meshToPoints(out.mesh);
+        out.value = out.mesh.vertices.length; break;
+      }
+      case 'MeshPlane': {
+        const size=Number(ins.size ?? p.size ?? 2), s=size/2;
+        const v:Vec3[]=[[-s,0,-s],[s,0,-s],[s,0,s],[-s,0,s]];
+        out.mesh = makeMesh(v,[[0,1,2,3]],{type:'plane'});
+        out.points = meshToPoints(out.mesh);
+        out.value = 4; break;
+      }
+      case 'MeshToPoints': {
+        const m = ins.mesh ?? ins.a ?? ins.value;
+        const pts = meshToPoints(m);
         out.points = pts; out.value = pts.length; break;
+      }
+      case 'PointsToMesh': {
+        const pts = Array.isArray(ins.points) ? ins.points : (Array.isArray(ins.a)?ins.a:[]);
+        const m = pointsToMesh(pts);
+        out.mesh = m; out.points = meshToPoints(m); out.value = m.vertices.length; break;
+      }
+      case 'TransformMesh': {
+        const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (ins.points ? pointsToMesh(ins.points) : null);
+        if (m) {
+          out.mesh = transformMesh(m, Number(ins.dx ?? p.dx ?? 0), Number(ins.dy ?? p.dy ?? 0), Number(ins.dz ?? p.dz ?? 0), Number(ins.sx ?? p.sx ?? 1), Number(ins.sy ?? p.sy ?? 1), Number(ins.sz ?? p.sz ?? 1), Number(ins.ry ?? p.ry ?? 0));
+          out.points = meshToPoints(out.mesh);
+          out.value = out.mesh.vertices.length;
+        } else { out.points=[]; out.value=0; }
+        break;
+      }
+      case 'MeshMerge': {
+        const a = (ins.a?.kind==='mesh') ? ins.a : (Array.isArray(ins.a) ? pointsToMesh(ins.a) : (ins.mesh?.kind==='mesh'?ins.mesh:null));
+        const b = (ins.b?.kind==='mesh') ? ins.b : (Array.isArray(ins.b) ? pointsToMesh(ins.b) : null);
+        out.mesh = mergeMeshes(a,b); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+      }
+      case 'CurveToMesh': {
+        const curve = Array.isArray(ins.curve) ? ins.curve : (Array.isArray(ins.points) ? ins.points : []);
+        const profile = Array.isArray(ins.profile) ? ins.profile : [];
+        const radius = Number(ins.radius ?? p.radius ?? 0.2);
+        out.mesh = curveToMesh(curve, profile, radius);
+        out.points = meshToPoints(out.mesh);
+        out.value = out.mesh.vertices.length; break;
       }
       case 'ResamplePoints': {
         const pts = Array.isArray(ins.points) ? ins.points : [];
@@ -315,16 +448,78 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
         out.points = pts.map((pt:any)=>{ const v=Number(pt?.attrs?.[name] ?? 0)*scale; const pos=[...(pt.position||[0,0,0])]; const idx=axis==='x'?0:axis==='z'?2:1; pos[idx]=Number(pos[idx])+v; return { ...pt, position:pos }; });
         out.value = out.points.length; break;
       }
-      case 'Group':
-      case 'GroupInput':
-      case 'GroupOutput':
-      case 'BooleanUnion':
-      case 'ExtrudeMesh':
+      case 'BooleanUnion': {
+        const a = (ins.a?.kind==='mesh') ? ins.a : (Array.isArray(ins.a) ? pointsToMesh(ins.a) : (Array.isArray(ins.points)?pointsToMesh(ins.points):makeMesh()));
+        const b = (ins.b?.kind==='mesh') ? ins.b : (Array.isArray(ins.b) ? pointsToMesh(ins.b) : makeMesh());
+        out.mesh = mergeMeshes(a,b); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+      }
+      case 'ExtrudeMesh': {
+        const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (Array.isArray(ins.points) ? pointsToMesh(ins.points) : makeMesh());
+        const amount = Number(ins.value ?? ins.amount ?? p.amount ?? 0.5);
+        out.mesh = extrudeMesh(m, amount); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+      }
       case 'BevelMesh': {
-        // Structural/mesh-op placeholders: preserve pass-through data for compatibility.
-        out.points = Array.isArray(ins.points) ? ins.points : (Array.isArray(ins.a) ? ins.a : []);
-        out.value = ins.value ?? 0;
-        out.a = ins.a; out.b = ins.b;
+        const m = (ins.mesh?.kind==='mesh') ? ins.mesh : (Array.isArray(ins.points) ? pointsToMesh(ins.points) : makeMesh());
+        const amount = Number(ins.value ?? ins.amount ?? p.amount ?? 0.15);
+        out.mesh = bevelMesh(m, amount); out.points = meshToPoints(out.mesh); out.value = out.mesh.vertices.length; break;
+      }
+      case 'GroupInput': {
+        // inside a group, values are injected into props.__groupInputs
+        const gi = (p.__groupInputs || {}) as Record<string, any>;
+        out.value = gi.value; out.points = gi.points; out.mesh = gi.mesh; out.a = gi.a; out.b = gi.b; break;
+      }
+      case 'GroupOutput': {
+        out.value = ins.value; out.points = ins.points ?? meshToPoints(ins.mesh); out.mesh = ins.mesh; out.a = ins.a; out.b = ins.b; break;
+      }
+      case 'Group': {
+        // Encapsulated subgraph: graph.groups[groupId] = { nodes, edges, inputs:[...], outputs:[...] }
+        const groupId = String(p.groupId || '');
+        const groups = (((graph as any).groups) || ((ctx as any).groups) || (p.__groups || {})) as Record<string, any>;
+        const def = groups[groupId];
+        if (def && Array.isArray(def.nodes)) {
+          const subGraph:any = { nodes: JSON.parse(JSON.stringify(def.nodes)), edges: JSON.parse(JSON.stringify(def.edges||[])) };
+          // inject group inputs into GroupInput nodes
+          for (const n of subGraph.nodes) {
+            if (n.type === 'GroupInput') n.props = { ...(n.props||{}), __groupInputs: { value: ins.value, points: ins.points, mesh: ins.mesh, a: ins.a, b: ins.b } };
+          }
+          // evaluate subgraph with a nested evaluator
+          const innerCache = new Map<string, Record<string,any>>();
+          // minimal nested eval: reuse same logic by calling evaluateNodeGraph-like path is complex; do inline small eval
+          const byId2 = new Map(subGraph.nodes.map((n:any)=>[n.id,n]));
+          const incoming2 = new Map<string, Map<string, {fromNode:string;fromPort:string}>>();
+          for (const e of (subGraph.edges||[])) { if(!incoming2.has(e.toNode)) incoming2.set(e.toNode,new Map()); incoming2.get(e.toNode)!.set(e.toPort,{fromNode:e.fromNode,fromPort:e.fromPort}); }
+          const eval2 = (id:string): Record<string,any> => {
+            if (innerCache.has(id)) return innerCache.get(id)!;
+            const node2:any = byId2.get(id); if(!node2) return {};
+            const ins2:any = {}; const inM=incoming2.get(id);
+            if (inM) for (const [port,src] of inM.entries()) { const o=eval2(src.fromNode); ins2[port]=o[src.fromPort]; }
+            let o:any = {};
+            if (node2.type==='GroupInput') { const gi=(node2.props?.__groupInputs||{}); o={ value:gi.value, points:gi.points, mesh:gi.mesh, a:gi.a, b:gi.b }; }
+            else if (node2.type==='GroupOutput') { o={ value:ins2.value, points:ins2.points ?? meshToPoints(ins2.mesh), mesh:ins2.mesh }; }
+            else {
+              const p2:any = node2.props||{};
+              switch(node2.type){
+                case 'Constant': o.value=Number(p2.value??0); break;
+                case 'Add': o.value=Number(ins2.a??p2.a??0)+Number(ins2.b??p2.b??0); break;
+                case 'Multiply': o.value=Number(ins2.a??p2.a??0)*Number(ins2.b??p2.b??1); break;
+                case 'TransformPoints': { const pts=Array.isArray(ins2.points)?ins2.points:[]; const dx=Number(ins2.dx??p2.dx??0),dy=Number(ins2.dy??p2.dy??0),dz=Number(ins2.dz??p2.dz??0); o.points=pts.map((pt:any)=>{ const pos=pt.position||[0,0,0]; return { ...pt, position:[pos[0]+dx,pos[1]+dy,pos[2]+dz], rotation:pt.rotation||[0,0,0], scale:pt.scale||[1,1,1] }; }); o.value=o.points.length; break; }
+                case 'MeshToPoints': o.points = meshToPoints(ins2.mesh ?? ins2.a); o.value=o.points.length; break;
+                case 'PointsToMesh': { const mm=pointsToMesh(Array.isArray(ins2.points)?ins2.points:[]); o.mesh=mm; o.points=meshToPoints(mm); o.value=mm.vertices.length; break; }
+                case 'ExtrudeMesh': { const mm=(ins2.mesh?.kind==='mesh')?ins2.mesh:pointsToMesh(Array.isArray(ins2.points)?ins2.points:[]); o.mesh=extrudeMesh(mm, Number(ins2.amount??p2.amount??0.5)); o.points=meshToPoints(o.mesh); o.value=o.mesh.vertices.length; break; }
+                case 'BevelMesh': { const mm=(ins2.mesh?.kind==='mesh')?ins2.mesh:pointsToMesh(Array.isArray(ins2.points)?ins2.points:[]); o.mesh=bevelMesh(mm, Number(ins2.amount??p2.amount??0.15)); o.points=meshToPoints(o.mesh); o.value=o.mesh.vertices.length; break; }
+                case 'BooleanUnion': { const ma=(ins2.a?.kind==='mesh')?ins2.a:pointsToMesh(Array.isArray(ins2.a)?ins2.a:[]); const mb=(ins2.b?.kind==='mesh')?ins2.b:pointsToMesh(Array.isArray(ins2.b)?ins2.b:[]); o.mesh=mergeMeshes(ma,mb); o.points=meshToPoints(o.mesh); o.value=o.mesh.vertices.length; break; }
+                default: o.value = ins2.value ?? p2.value ?? 0; o.points = ins2.points; o.mesh = ins2.mesh; break;
+              }
+            }
+            innerCache.set(id,o); return o;
+          };
+          // find GroupOutput
+          const outNode = subGraph.nodes.find((n:any)=>n.type==='GroupOutput') || subGraph.nodes[subGraph.nodes.length-1];
+          const res = outNode ? eval2(outNode.id) : {};
+          out.value = res.value; out.points = res.points ?? meshToPoints(res.mesh); out.mesh = res.mesh;
+        } else {
+          out.value = ins.value ?? 0; out.points = ins.points ?? []; out.mesh = ins.mesh;
+        }
         break;
       }
       case 'DistributePointsOnPath': {
@@ -379,13 +574,12 @@ export function evaluateNodeGraph(graph: NodeGraph | undefined, ctx: EvalContext
       }
       case 'InstanceOnPoints': {
         const propId = String(p.propId || '');
-        const pts = Array.isArray(ins.points) ? ins.points : [];
+        const pts = Array.isArray(ins.points) ? ins.points : meshToPoints(ins.mesh);
         if (propId && pts.length) {
           const instances = pts.map((pt:any,i:number)=>({ id:`np-${propId}-${i}`, position:pt.position||[0,0,0], rotation:pt.rotation||[0,0,0], scale:pt.scale||[1,1,1], visible:true }));
-          // use gridInstances API shape via ctx.scatterInstances-like? call through custom
           (ctx as any).setInstances?.(propId, instances);
         }
-        out.value = pts.length; break;
+        out.points = pts; out.value = pts.length; break;
       }
       default:
         // Unknown node types are ignored (placeholder behavior in data model).
