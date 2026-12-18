@@ -63,66 +63,6 @@ export async function recordCanvasVideo(canvas: HTMLCanvasElement, durationMs = 
   });
 }
 
-async function tryMuxAudio(muxer: any, audio: { dataUrl: string; offset?: number; volume?: number; muted?: boolean }, startSec: number, durationSec: number) {
-  if (!audio?.dataUrl || audio.muted) return false;
-  if (typeof AudioEncoder === 'undefined' || typeof (window as any).AudioContext === 'undefined' && typeof (window as any).webkitAudioContext === 'undefined') return false;
-  try {
-    const res = await fetch(audio.dataUrl);
-    const buf = await res.arrayBuffer();
-    const Ctx: any = (window as any).AudioContext || (window as any).webkitAudioContext;
-    const ctx = new Ctx();
-    const decoded: AudioBuffer = await ctx.decodeAudioData(buf.slice(0));
-    const sampleRate = decoded.sampleRate;
-    const numberOfChannels = Math.min(2, decoded.numberOfChannels || 1);
-    const offset = audio.offset || 0;
-    const vol = Math.max(0, Math.min(1, audio.volume ?? 1));
-    // extract segment
-    const startSample = Math.max(0, Math.floor((startSec - offset) * sampleRate));
-    const endSample = Math.min(decoded.length, Math.floor((startSec - offset + durationSec) * sampleRate));
-    const frameCount = Math.max(0, endSample - startSample);
-    if (frameCount <= 0) { await ctx.close(); return false; }
-
-    const config: AudioEncoderConfig = { codec: 'mp4a.40.2', sampleRate, numberOfChannels, bitrate: 128000 };
-    const support = await AudioEncoder.isConfigSupported(config).catch(() => null);
-    if (!support?.supported) { await ctx.close(); return false; }
-
-    let err: Error | null = null;
-    const encoder = new AudioEncoder({
-      output: (chunk: any, meta: any) => muxer.addAudioChunk(chunk, meta),
-      error: (e: any) => { err = e instanceof Error ? e : new Error(String(e)); },
-    });
-    encoder.configure(config);
-
-    const chunkFrames = 1024;
-    const planar = new Float32Array(frameCount * numberOfChannels);
-    for (let ch = 0; ch < numberOfChannels; ch++) {
-      const data = decoded.getChannelData(Math.min(ch, decoded.numberOfChannels - 1));
-      for (let i = 0; i < frameCount; i++) {
-        planar[ch * frameCount + i] = (data[startSample + i] || 0) * vol;
-      }
-    }
-
-    for (let i = 0; i < frameCount; i += chunkFrames) {
-      const size = Math.min(chunkFrames, frameCount - i);
-      const chunkData = new Float32Array(size * numberOfChannels);
-      for (let ch = 0; ch < numberOfChannels; ch++) {
-        chunkData.set(planar.subarray(ch * frameCount + i, ch * frameCount + i + size), ch * size);
-      }
-      const timestamp = Math.round(((startSample + i) / sampleRate) * 1_000_000);
-      const audioData = new AudioData({ format: 'f32-planar', sampleRate, numberOfFrames: size, numberOfChannels, timestamp, data: chunkData });
-      encoder.encode(audioData);
-      audioData.close();
-      if (err) throw err;
-    }
-    await encoder.flush();
-    try { encoder.close(); } catch {}
-    await ctx.close();
-    return !err;
-  } catch {
-    return false;
-  }
-}
-
 export async function exportFrameAccurateMp4(opts: {
   canvas: HTMLCanvasElement;
   fps: number;

@@ -960,11 +960,12 @@ export async function mountStudio(root: HTMLElement) {
   let pendingSticker = false;
   let exporting = false;
   let exportCancelRequested = false;
+  let suppressLoop = false;
   const exportCancelBtn = topbar.querySelector<HTMLButtonElement>('[data-action="export-cancel"]');
   const setExportingUi = (on: boolean) => {
     exporting = on;
     if (exportCancelBtn) exportCancelBtn.style.display = on ? '' : 'none';
-    if (!on) exportCancelRequested = false;
+    if (!on) { exportCancelRequested = false; suppressLoop = false; }
   };
   exportCancelBtn?.addEventListener('click', () => {
     if (!exporting) return;
@@ -1904,11 +1905,11 @@ export async function mountStudio(root: HTMLElement) {
     audioEl.volume = Math.max(0, Math.min(1, a.volume ?? 1));
     audioEl.muted = !!a.muted;
     const target = Math.max(0, s.currentTime - (a.offset || 0));
-    if (s.playing) {
+    if (s.playing && !exporting) {
       if (Math.abs(audioEl.currentTime - target) > 0.25) {
         try { audioEl.currentTime = target; } catch {}
       }
-      void audioEl.play().catch(() => {});
+      if (audioEl.paused) void audioEl.play().catch(() => {});
     } else {
       if (!audioEl.paused) audioEl.pause();
       if (Math.abs(audioEl.currentTime - target) > 0.1) {
@@ -2041,7 +2042,7 @@ export async function mountStudio(root: HTMLElement) {
   }
 
   const stopLoop = startAnimationLoop(ctx.renderer, ctx.scene, ctx.camera, figure, (dt) => {
-    if (exporting) return;
+    if (suppressLoop) return;
     environment.update(dt);
     water.update(getState().water, dt);
     monitorPerformance(dt);
@@ -2066,7 +2067,7 @@ export async function mountStudio(root: HTMLElement) {
     syncSkinnedFigure();
     syncMorphTargets();
     syncFigureTerrainPlacement();
-  }, () => { if (!exporting) renderFrame(); });
+  }, () => { if (!suppressLoop) renderFrame(); });
 
   function getCameraSnapshot() {
     return {
@@ -2306,18 +2307,30 @@ export async function mountStudio(root: HTMLElement) {
   });
   topbar.querySelector('[data-action="export-webm"]')?.addEventListener('click', async () => {
     if (exporting) { toast('Export already in progress', 'error'); return; }
-    const prevVis = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible };
+    const s0 = getState();
+    const start = Math.max(0, Math.min(s0.rangeStart ?? 0, s0.duration));
+    const end = Math.max(start + 0.001, Math.min(s0.rangeEnd ?? s0.duration, s0.duration));
+    const prev = { p: ghostPrev.root.visible, n: ghostNext.root.visible, r: ring.visible, playing: s0.playing, time: s0.currentTime };
     setExportingUi(true);
     const endExportRender = beginExportRender();
     ghostPrev.root.visible = false; ghostNext.root.visible = false; ring.visible = false;
     try {
-      toast('Recording video...');
-      const s = getState();
-      const res = await recordCanvasVideo(ctx.renderer.domElement, Math.max(1000, s.duration * 1000), s.settings.fps || 30, audioEl, safeName(s.projectTitle));
+      toast('Recording video (realtime)...');
+      setState({ currentTime: start, playing: true });
+      const target = Math.max(0, start - (s0.audio?.offset || 0));
+      try { audioEl.currentTime = target; } catch {}
+      if (s0.audio?.dataUrl && !s0.audio?.muted) { try { await audioEl.play(); } catch {} }
+      const res = await recordCanvasVideo(ctx.renderer.domElement, Math.max(500, (end - start) * 1000), s0.settings.fps || 30, audioEl, safeName(s0.projectTitle));
       toast(`Video exported (${res.ext.toUpperCase()})`);
     }
     catch (e) { toast((e as Error).message, 'error'); }
-    finally { endExportRender(); setExportingUi(false); ghostPrev.root.visible = prevVis.p; ghostNext.root.visible = prevVis.n; ring.visible = prevVis.r; }
+    finally {
+      try { audioEl.pause(); } catch {}
+      setState({ currentTime: prev.time, playing: false });
+      endExportRender();
+      setExportingUi(false);
+      ghostPrev.root.visible = prev.p; ghostNext.root.visible = prev.n; ring.visible = prev.r;
+    }
   });
   topbar.querySelector('[data-action="export-mp4"]')?.addEventListener('click', async () => {
     if (exporting) { toast('Export already in progress', 'error'); return; }
