@@ -799,56 +799,79 @@ export async function mountStudio(root: HTMLElement) {
   topbar.innerHTML = `
     <div class="topbar-left">
       <a class="brand-link" href="/">3D STUDIO</a>
-      <span class="muted small" data-top-project>Untitled Figure</span>
-      <span class="pill" data-top-state></span>
+      <div class="topbar-project">
+        <span class="muted small" data-top-project>Untitled Figure</span>
+        <span class="pill" data-top-state></span>
+      </div>
       <button class="ghost icon-btn" data-action="toggle-help" title="Info / help">i</button>
-      <span class="muted small" data-top-user title="${(currentUser?.email || '').replace(/"/g,'&quot;')}">${(currentUser?.fullName || currentUser?.email || 'Account').slice(0, 24)}</span>
-      <button class="ghost small" data-action="toggle-profile" title="Profile / account">Profile</button>
     </div>
     <div class="topbar-right">
-      <div class="toolbar-group">
-        <button class="ghost small" data-action="projects" title="Open projects">Proj</button>
+      <div class="toolbar-group" aria-label="Project">
+        <span class="toolbar-label">Project</span>
+        <button class="ghost small" data-action="projects" title="Open projects">Projects</button>
         <button class="ghost small" data-action="undo" title="Undo (Ctrl+Z)">Undo</button>
         <button class="ghost small" data-action="redo" title="Redo (Ctrl+Y)">Redo</button>
         <button class="primary small" data-action="save" title="Save project">Save</button>
       </div>
-      <div class="toolbar-group">
+      <div class="toolbar-group" aria-label="Tools">
+        <span class="toolbar-label">Tools</span>
         <button class="ghost small" data-action="tool-translate" title="Move selected prop (G)">Move</button>
-        <button class="ghost small" data-action="tool-rotate" title="Rotate selected prop (R)">Rot</button>
+        <button class="ghost small" data-action="tool-rotate" title="Rotate selected prop (R)">Rotate</button>
         <button class="ghost small" data-action="tool-scale" title="Scale selected prop (S)">Scale</button>
         <button class="ghost small" data-action="tool-paint" title="Paint/sticker on body part">Paint</button>
-        <button class="ghost small" data-action="reset-camera" title="Reset camera">Cam</button>
+        <button class="ghost small" data-action="reset-camera" title="Reset camera">Reset Cam</button>
         <button class="ghost small" data-action="fit" title="Frame selection/figure">Frame</button>
-      </div>
-      <div class="toolbar-group">
-        <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hier</button>
-        <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Insp</button>
-        <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Time</button>
-        <button class="ghost small" data-action="toggle-nla" title="NLA editor">NLA</button>
-        <button class="ghost small" data-action="toggle-physics" title="Physics">Phys</button>
-        <button class="ghost small" data-action="toggle-plugins" title="Plugins">Plug</button>
-        <button class="ghost small" data-action="toggle-collab" title="Collaboration">Collab</button>
-        <button class="ghost small" data-action="toggle-skin" title="Skin/Weight paint">Skin</button>
-        <button class="ghost small" data-action="toggle-mat" title="PBR material">Mat</button>
-        <button class="ghost small" data-action="toggle-cam" title="Camera/shots timeline">CamTL</button>
-        <button class="ghost small" data-action="toggle-story" title="Story notes, markers and subtitles">Story</button>
-        <button class="ghost small" data-action="toggle-morph" title="Morph targets and facial presets">Morph</button>
-      </div>
-      <div class="toolbar-group">
-        <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">CamK</button>
-        <button class="ghost small" data-action="add-shot" title="Save current camera/time as shot">Shot+</button>
         <button class="ghost small" data-action="bake-pose" title="Bake current visual pose (including IK constraints) into a keyframe">Bake Pose</button>
-        <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
-        <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">Seq</button>
-        <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
-        <button class="ghost small" data-action="export-webm" title="Export video (MP4 when supported, else WebM)">Video</button>
-        <button class="ghost small" data-action="export-mp4" title="Frame-accurate MP4 export (WebCodecs)">MP4</button>
-        <button class="ghost small danger-text" data-action="export-cancel" title="Cancel active export" style="display:none;">Cancel Export</button>
-        <label class="btn ghost small file-btn" title="Import GLB as prop">Import<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
-        <label class="btn ghost small file-btn" title="Import audio track">Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
+      </div>
+      <details class="toolbar-more">
+        <summary class="btn ghost small">Panels</summary>
+        <div class="toolbar-more-menu">
+          <button class="ghost small" data-action="toggle-hierarchy" title="Hierarchy panel">Hierarchy</button>
+          <button class="ghost small" data-action="toggle-inspector" title="Inspector panel">Inspector</button>
+          <button class="ghost small" data-action="toggle-timeline" title="Timeline panel">Timeline</button>
+          <button class="ghost small" data-action="toggle-nla" title="NLA editor">NLA</button>
+          <button class="ghost small" data-action="toggle-physics" title="Physics">Physics</button>
+          <button class="ghost small" data-action="toggle-plugins" title="Plugins">Plugins</button>
+          <button class="ghost small" data-action="toggle-collab" title="Collaboration">Collab</button>
+          <button class="ghost small" data-action="toggle-skin" title="Skin/Weight paint">Skin</button>
+          <button class="ghost small" data-action="toggle-mat" title="PBR material">Material</button>
+          <button class="ghost small" data-action="toggle-cam" title="Camera/shots timeline">Cam Timeline</button>
+          <button class="ghost small" data-action="toggle-story" title="Story notes, markers and subtitles">Story</button>
+          <button class="ghost small" data-action="toggle-morph" title="Morph targets and facial presets">Morph</button>
+        </div>
+      </details>
+      <details class="toolbar-more">
+        <summary class="btn ghost small">Export</summary>
+        <div class="toolbar-more-menu">
+          <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">Cam Key</button>
+          <button class="ghost small" data-action="add-shot" title="Save current camera/time as shot">Shot+</button>
+          <button class="ghost small" data-action="export-png" title="Export PNG">PNG</button>
+          <button class="ghost small" data-action="export-seq" title="Export PNG sequence (deterministic frames)">PNG Sequence</button>
+          <button class="ghost small" data-action="export-glb" title="Export GLB">GLB</button>
+          <button class="ghost small" data-action="export-webm" title="Export video (MP4 when supported, else WebM)">Video (Realtime)</button>
+          <button class="ghost small" data-action="export-mp4" title="Frame-accurate MP4 export (WebCodecs)">MP4 (Frame-Accurate)</button>
+          <button class="ghost small danger-text" data-action="export-cancel" title="Cancel active export" style="display:none;">Cancel Export</button>
+          <label class="btn ghost small file-btn" title="Import GLB as prop">Import GLB<input type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" data-import-glb hidden /></label>
+          <label class="btn ghost small file-btn" title="Import audio track">Import Audio<input type="file" accept="audio/*" data-import-audio hidden /></label>
+        </div>
+      </details>
+      <div class="toolbar-group toolbar-account">
+        <span class="muted small topbar-user" data-top-user title="${(currentUser?.email || '').replace(/"/g,'&quot;')}">${(currentUser?.fullName || currentUser?.email || 'Account').slice(0, 24)}</span>
+        <button class="ghost small" data-action="toggle-profile" title="Profile / account">Profile</button>
       </div>
     </div>`;
   overlay.appendChild(topbar);
+  topbar.querySelectorAll<HTMLDetailsElement>('details.toolbar-more').forEach((d) => {
+    d.addEventListener('click', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.closest('summary')) return;
+      if (t.closest('[data-action]') || t.closest('label.file-btn')) d.open = false;
+    });
+  });
+  document.addEventListener('click', (e) => {
+    const t = e.target as Node;
+    topbar.querySelectorAll<HTMLDetailsElement>('details.toolbar-more[open]').forEach((d) => { if (!d.contains(t)) d.open = false; });
+  });
 
   // Compact info/help panel (reduces need for many labeled buttons)
   const helpPanel = document.createElement('div');
@@ -881,7 +904,7 @@ export async function mountStudio(root: HTMLElement) {
 
   const profilePanel = document.createElement('div');
   profilePanel.className = 'panel profile-panel';
-  profilePanel.style.cssText = 'top:60px;left:10px;width:260px;display:none;z-index:30;';
+  profilePanel.style.cssText = 'top:68px;left:240px;width:280px;display:none;z-index:40;';
   profilePanel.innerHTML = `
     <header data-handle><span>Profile</span><span class="panel-sub">Account</span></header>
     <div class="body" style="display:flex;flex-direction:column;gap:8px;">
