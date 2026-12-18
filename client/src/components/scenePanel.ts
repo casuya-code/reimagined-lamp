@@ -400,6 +400,7 @@ export function mountScenePanel(root: HTMLElement) {
   });
   panel.querySelector('[data-foliage-clear]')?.addEventListener('click', () => setFoliage([]));
   const constraintList = panel.querySelector<HTMLElement>('[data-constraint-list]')!;
+  let constraintSig = '';
   panel.querySelector('[data-constraint-parent]')?.addEventListener('click', () => {
     const s = getState();
     if (!s.selectedPropId || !s.selectedJoint) { alert('Select a prop and a joint first.'); return; }
@@ -636,20 +637,25 @@ export function mountScenePanel(root: HTMLElement) {
     });
     refreshShots();
     const constraints = getState().constraints || [];
-    constraintList.innerHTML = constraints.length ? '' : '<div class="muted small">No constraints. Select a joint + prop, then add.</div>';
-    constraints.forEach((c) => {
-      const row = document.createElement('div');
-      row.style.cssText = 'display:flex;gap:6px;align-items:center;';
-      const label =
-        c.type === 'parent-prop-to-joint' ? `Parent prop → ${c.joint || '?'}` :
-        c.type === 'aim-joint-at-prop' ? `Aim ${c.joint || '?'} → prop` :
-        c.type === 'maintain-offset-prop' ? `Offset prop → ${c.joint || '?'}` :
-        c.type === 'ik-target-prop' ? `IK ${c.joint || '?'} → prop${c.polePropId ? ' (pole)' : ''}` :
-        `Limit ${c.joint || '?'} rot`;
-      row.innerHTML = `<span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;">${label}</span><button class="ghost small" data-del>x</button>`;
-      row.querySelector('[data-del]')?.addEventListener('click', () => removeConstraint(c.id));
-      constraintList.appendChild(row);
-    });
+    const nextConstraintSig = JSON.stringify(constraints);
+    if (nextConstraintSig !== constraintSig) {
+      constraintSig = nextConstraintSig;
+      constraintList.innerHTML = constraints.length ? '' : '<div class="muted small">No constraints. Select a joint + prop, then add.</div>';
+      constraints.forEach((c) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:6px;align-items:center;';
+        const label =
+          c.type === 'parent-prop-to-joint' ? `Parent prop -> ${c.joint || '?'}` :
+          c.type === 'aim-joint-at-prop' ? `Aim ${c.joint || '?'} -> prop` :
+          c.type === 'maintain-offset-prop' ? `Offset prop -> ${c.joint || '?'}` :
+          c.type === 'ik-target-prop' ? `IK ${c.joint || '?'} -> prop${c.polePropId ? ' (pole)' : ''}` :
+          `Limit ${c.joint || '?'} rot`;
+        row.innerHTML = `<span class="muted small" style="flex:1;overflow:hidden;text-overflow:ellipsis;" title="${label}">${label}</span><input data-inf type="number" min="0" max="1" step="0.05" value="${c.influence ?? 1}" style="width:52px;" title="Influence / FK-IK blend" /><button class="ghost small" data-del>x</button>`;
+        row.querySelector('[data-del]')?.addEventListener('click', () => removeConstraint(c.id));
+        row.querySelector<HTMLInputElement>('[data-inf]')?.addEventListener('change', (e) => updateConstraint(c.id, { influence: Math.max(0, Math.min(1, Number((e.target as HTMLInputElement).value))) }));
+        constraintList.appendChild(row);
+      });
+    }
     const a = getState().audio;
     audioName.textContent = a ? `Audio: ${a.name}` : 'No audio loaded';
     audioMute.checked = !!a?.muted;

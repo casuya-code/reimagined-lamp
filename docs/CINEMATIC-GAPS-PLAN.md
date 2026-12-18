@@ -28,11 +28,11 @@ Implemented in the web studio so far:
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 - Lip-sync markers: timed viseme cues (intensity/hold) overlay morph targets during playback/scrub.
 - Constraints (lite): parent-prop-to-joint, maintain-offset prop follow, aim-joint-at-prop, limit-joint-rotation, and IK target-prop (CCD limb solve + pole-vector control) constraints, stored in scene and applied at runtime/export frames.
-- IK/FK workflow (pragmatic complete): FK posing remains default; IK mode toggle (Alt-drag) + IK target-prop constraints with pole prop support; "Bake Pose" captures current visual IK/constraint result into a keyframe.
+- IK/FK workflow (pragmatic complete): FK posing remains default; IK mode toggle (Alt-drag) + IK target-prop constraints with pole prop support and FK/IK blend influence; multi-constraint stack order; "Bake Pose" captures current visual IK/constraint result into a keyframe.
 - Water system (complete pass): animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, depth-buffer shoreline/contact foam (scene depth pass + shader soft-edge blend), plus terrain-height shoreline overlay fallback.
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: advanced IK/FK blending + multi-bone solver stacks, authored facial rig/phoneme auto-retarget libraries, automatic mesh-simplification LOD generation, full workerized GLTF decode/import pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: authored facial rig/phoneme auto-retarget libraries, automatic mesh-simplification LOD generation, full workerized GLTF decode/import pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -40,7 +40,7 @@ Still intentionally external or future work: advanced IK/FK blending + multi-bon
 - [ ] Make a **skinned character rig the primary authored path** (not rigid box pivots).
 - [ ] Import rigged GLB characters with skeleton/bone picker, bind pose, and clip playback.
 - [ ] Real **IK/FK** system: IK solver (CCD/FABRIK), pole vectors, IK/FK blend, foot/hand locks, floor/contact constraints.
-- [x] IK/FK + constraints (pragmatic complete): FK default posing, IK toggle/Alt-drag, IK target-prop CCD solver with pole-vector prop, limit/offset/aim/parent constraints, and Bake Pose to keyframe IK results (advanced multi-bone solver/IK-FK blending still future).
+- [x] IK/FK + constraints (pragmatic complete): FK default posing, IK toggle/Alt-drag, IK target-prop CCD solver with pole-vector prop, per-constraint FK/IK blend influence, ordered constraint stack, limit/offset/aim/parent constraints, and Bake Pose to keyframe IK results.
 - [x] **Morph targets / blendshapes**: imported GLB channels, facial presets, per-channel keyframes (visemes/correctives still future).
 - [x] Facial controls: jaw/eyes/lids/brows/mouth preset buttons (fuzzy name match) + timed lip-sync viseme markers.
 - [ ] Retargeting workflow: bone map UI, axis/scale conversion, bind-pose calibration, animation clip retarget/bake.

@@ -1544,8 +1544,12 @@ export async function mountStudio(root: HTMLElement) {
         const target = new THREE.Vector3();
         obj.getWorldPosition(target);
         const influence = Math.max(0, Math.min(1, c.influence ?? 1));
+        // Capture FK rotations for FK/IK blending.
+        const fk = new Map<string, THREE.Quaternion>();
+        for (const name of chain) { const p = figure.pivots[name]; if (p) fk.set(name, p.quaternion.clone()); }
+
         // Simple CCD: rotate chain joints (excluding end effector) so end effector approaches target.
-        for (let iter = 0; iter < 6; iter++) {
+        for (let iter = 0; iter < 7; iter++) {
           for (let i = chain.length - 2; i >= 0; i--) {
             const jointPivot = figure.pivots[chain[i]];
             const endPivot = figure.pivots[chain[chain.length - 1]];
@@ -1556,9 +1560,9 @@ export async function mountStudio(root: HTMLElement) {
             const toTarget = target.clone().sub(jointPos).normalize();
             if (toEnd.lengthSq() < 1e-6 || toTarget.lengthSq() < 1e-6) continue;
             const quat = new THREE.Quaternion().setFromUnitVectors(toEnd, toTarget);
-            // dampen / influence
+            // damping for stability (influence applied as final FK/IK blend)
             const identity = new THREE.Quaternion();
-            quat.slerp(identity, 1 - (0.35 * influence));
+            quat.slerp(identity, 0.35);
             const parentWorld = new THREE.Quaternion();
             jointPivot.parent?.getWorldQuaternion(parentWorld);
             const worldQ = new THREE.Quaternion();
@@ -1592,7 +1596,7 @@ export async function mountStudio(root: HTMLElement) {
                 const cross = new THREE.Vector3().crossVectors(cur, desired);
                 const dot = THREE.MathUtils.clamp(cur.dot(desired), -1, 1);
                 let angle = Math.atan2(cross.dot(axis), dot);
-                angle = THREE.MathUtils.clamp(angle, -1.2, 1.2) * Math.max(0, Math.min(1, influence));
+                angle = THREE.MathUtils.clamp(angle, -1.4, 1.4);
                 const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
                 const parentWorld = new THREE.Quaternion();
                 rootPivot.parent?.getWorldQuaternion(parentWorld);
@@ -1605,6 +1609,15 @@ export async function mountStudio(root: HTMLElement) {
               }
             }
           }
+        }
+
+        // FK/IK blend: influence 0 = FK, 1 = IK.
+        for (const name of chain) {
+          const p = figure.pivots[name];
+          const fkQ = fk.get(name);
+          if (!p || !fkQ) continue;
+          p.quaternion.slerpQuaternions(fkQ, p.quaternion, influence);
+          p.updateMatrixWorld(true);
         }
       }
     }
