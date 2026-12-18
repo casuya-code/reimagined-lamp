@@ -2267,6 +2267,8 @@ export async function mountStudio(root: HTMLElement) {
         name: safeName(getState().projectTitle),
         onProgress: (i, total) => { if (i % 10 === 0 || i === total) toast(`Encoding MP4 ${i}/${total}...`); },
         shouldCancel: () => exportCancelRequested,
+        audio: getState().audio,
+        startSec: start,
         renderFrame: async (i) => {
           const t = start + (i / fps);
           setState({ currentTime: Math.min(end, t) });
@@ -2281,7 +2283,7 @@ export async function mountStudio(root: HTMLElement) {
         },
       });
       if (result.cancelled) toast('MP4 export cancelled', 'info');
-      else toast(`Frame-accurate MP4 exported (${frames} frames)`);
+      else toast(`Frame-accurate MP4 exported (${frames} frames)${result.audioMuxed ? ' + audio' : ''}`);
     } catch (e) {
       toast((e as Error).message || 'MP4 export failed', 'error');
     } finally {

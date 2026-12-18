@@ -32,7 +32,7 @@ Implemented in the web studio so far:
 - Water system (complete pass): animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave/foam controls, depth-buffer shoreline/contact foam (scene depth pass + shader soft-edge blend), plus terrain-height shoreline overlay fallback.
 - LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), automatic simplified-mesh LOD generation for imported models (workerized simplification, mid/low LODs; skinned/morph meshes preserved), and distance-based LOD switching with proxy fallback.
 
-Still intentionally external or future work: audio muxing for frame-accurate MP4 exports and external phoneme/retarget libraries beyond the built-in viseme map/heuristic generator.
+Still intentionally external or future work: external phoneme/retarget libraries beyond the built-in viseme map/heuristic generator.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -77,7 +77,7 @@ Still intentionally external or future work: audio muxing for frame-accurate MP4
 - [x] **No LOD/instancing:** foliage uses instanced rendering (true LOD/billboards still future).
 - **Renderer inconsistency:** WebGPU path does not apply same pixel-ratio/shadow defaults as WebGL fallback (`rendererSetup.ts`).
 - **No quality tiers:** no dynamic resolution/pixel ratio, no feature gating by device.
-- **Export limits:** realtime "Video" export uses `MediaRecorder` (codec-dependent, not frame-accurate). "MP4" uses deterministic frame stepping + WebCodecs muxing when supported (no audio mux in that path yet).
+- **Export limits:** realtime "Video" export uses `MediaRecorder` (codec-dependent, not frame-accurate). "MP4" uses deterministic frame stepping + WebCodecs muxing when supported and now best-effort audio muxing (AAC) when browser AudioEncoder supports it.
 
 ### Performance/robustness work
 - [ ] Asset budget system: max texture size, poly/mesh count warnings, file size limits.
