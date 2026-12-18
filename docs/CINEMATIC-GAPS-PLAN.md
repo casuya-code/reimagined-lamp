@@ -27,8 +27,9 @@ Implemented in the web studio so far:
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
 - Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 - Shader-lite water plane: animated normal-map waves, physical transmission/refraction, environment reflections, level/size/color/roughness/wave controls.
+- LOD/billboards (pragmatic): camera-facing billboard mode for instanced foliage (grass/trees), and distance-based LOD proxy switching for imported model props.
 
-Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, true LOD/billboards, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, shoreline/foam simulation, automatic mesh-simplification LOD generation, full workerized GLTF decode pipeline, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -79,7 +80,7 @@ Still intentionally external or future work: full IK/FK + constraints, authored 
 - [x] Replace data-URL asset storage with **binary asset store** (IndexedDB/blob refs) + project manifest references (local refs; export/server save inlined for portability).
 - [ ] Add **Draco/KTX2** loaders and compressed textures; generate/use mipmaps appropriately.
 - [x] Instanced rendering for repeated foliage/props (static mesh merge still future).
-- [ ] LOD support (manual LOD levels or distance-based swap) for heavy imported assets.
+- [x] LOD support (pragmatic distance-based proxy swap for imported model props; camera-facing billboard foliage mode).
 - [x] Quality presets: Low/Medium/High (pixel ratio cap, shadows on/off/res, post FX, foliage density).
 - [x] Dynamic performance guard: FPS monitor, auto-lower pixel ratio / disable heavy FX.
 - [ ] On-demand rendering when scene idle (no continuous render if nothing changes).

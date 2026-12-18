@@ -43,6 +43,7 @@ export function mountMaterialPanel(root: HTMLElement) {
         <div class="field"><label>UV Off Y</label><input type="number" step="0.01" data-uv-oy value="0" /></div>
         <div class="field"><label>Wireframe</label><select data-mat-wire><option value="off">Off</option><option value="on">On</option></select></div>
       </div>
+      <div class="field"><label>LOD distance (0=off, model props)</label><input type="number" min="0" max="500" step="0.5" data-prop-lod value="0" /></div>
       <div class="controls wrap">
         <button class="ghost small" data-mat-clear>Clear Maps</button>
         <button class="ghost small" data-mat-preset="plastic">Plastic</button>
@@ -123,6 +124,13 @@ export function mountMaterialPanel(root: HTMLElement) {
   uvOx.addEventListener('change', () => { const m = getMat(); patchMat({ uvOffset: [Number(uvOx.value), m.uvOffset?.[1] ?? 0] }); });
   uvOy.addEventListener('change', () => { const m = getMat(); patchMat({ uvOffset: [m.uvOffset?.[0] ?? 0, Number(uvOy.value)] }); });
   wire.addEventListener('change', () => patchMat({ wireframe: wire.value === 'on' }));
+  const lodInput = panel.querySelector<HTMLInputElement>('[data-prop-lod]')!;
+  lodInput.addEventListener('change', () => {
+    const s = getState();
+    const p = s.props.find(x => x.id === s.selectedPropId);
+    if (!p) return;
+    updateProp(p.id, { lodDistance: Math.max(0, Number(lodInput.value) || 0) } as any);
+  });
   panel.querySelector('[data-mat-clear]')?.addEventListener('click', () => {
     patchMat({ baseMap: undefined, normalMap: undefined, roughnessMap: undefined, metalnessMap: undefined, emissiveMap: undefined, aoMap: undefined });
     toast('Maps cleared');
@@ -239,6 +247,7 @@ export function mountMaterialPanel(root: HTMLElement) {
     uvOx.value = String(m.uvOffset?.[0] ?? 0);
     uvOy.value = String(m.uvOffset?.[1] ?? 0);
     wire.value = m.wireframe ? 'on' : 'off';
+    if (document.activeElement !== lodInput) lodInput.value = String((p as any).lodDistance ?? 0);
     drawUvPreview(m, p.kind);
   }
   return { render, panel };

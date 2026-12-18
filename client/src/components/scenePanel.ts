@@ -175,6 +175,7 @@ export function mountScenePanel(root: HTMLElement) {
         <button class="ghost small" data-foliage-add="rock">+Rocks</button>
         <button class="ghost small danger-text" data-foliage-clear>Clear</button>
       </div>
+      <label class="inline" style="margin-bottom:6px;"><input type="checkbox" data-foliage-billboard /> Billboard grass/trees (camera-facing, cheap LOD)</label>
       <div class="muted small" data-foliage-count style="margin-bottom:8px;"></div>
       <hr class="sep" />
       <div class="muted small" style="margin-bottom:8px;">Water (shader-lite)</div>
@@ -381,8 +382,9 @@ export function mountScenePanel(root: HTMLElement) {
     const paint = new Array(size*3).fill(0); for(let i=0;i<size;i++) paint[i*3]=1;
     setTerrain({ heights: new Array(size).fill(0), paint });
   });
+  const foliageBillboard = panel.querySelector<HTMLInputElement>('[data-foliage-billboard]')!;
   panel.querySelectorAll<HTMLButtonElement>('[data-foliage-add]').forEach(btn => {
-    btn.addEventListener('click', () => addFoliageSystem((btn.dataset.foliageAdd as any) || 'grass'));
+    btn.addEventListener('click', () => addFoliageSystem((btn.dataset.foliageAdd as any) || 'grass', !!foliageBillboard?.checked));
   });
   panel.querySelector('[data-foliage-clear]')?.addEventListener('click', () => setFoliage([]));
   const waterEnabled = panel.querySelector<HTMLInputElement>('[data-water-enabled]')!;
@@ -552,6 +554,7 @@ export function mountScenePanel(root: HTMLElement) {
     const total = f.reduce((n,s)=>n+(s.count||0),0);
     const foliageCount = panel.querySelector<HTMLElement>('[data-foliage-count]');
     if (foliageCount) foliageCount.textContent = `Foliage systems: ${f.length} (${total} instances)`;
+    if (foliageBillboard && document.activeElement !== foliageBillboard) foliageBillboard.checked = f.some((s) => s.billboard);
     const w = getState().water;
     waterEnabled.checked = !!w.enabled;
     if (document.activeElement !== waterColor) waterColor.value = w.color || '#2c7f9e';

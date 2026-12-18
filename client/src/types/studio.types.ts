@@ -98,6 +98,7 @@ export interface SceneProp {
   modelData?: string; // data URL for imported GLB
   material?: PbrMaterial;
   physics?: PhysicsBodyConfig;
+  lodDistance?: number; // when > 0, swap to a cheap proxy beyond this camera distance
 }
 
 export interface PaintStroke {
@@ -281,6 +282,7 @@ export interface FoliageSystem {
   seed: number;
   scaleMin: number;
   scaleMax: number;
+  billboard?: boolean; // camera-facing quads (useful for grass/trees)
 }
 
 export interface WaterSettings {

@@ -15,7 +15,7 @@ import { setupCameraRig } from '../../scene3d/cameraRig';
 import { setupLighting } from '../../scene3d/lightingRig';
 import { buildEnvironment } from '../../scene3d/environment';
 import { createTerrainSystem } from '../../scene3d/terrainSystem';
-import { buildFoliageGroup } from '../../scene3d/foliageSystem';
+import { buildFoliageGroup, updateFoliageBillboards } from '../../scene3d/foliageSystem';
 import { createWaterSystem } from '../../scene3d/waterSystem';
 import { buildFigure } from '../../scene3d/figureBuilder';
 import { startAnimationLoop, applyPropPoses, applyPose } from '../../scene3d/animationLoop';
@@ -285,17 +285,41 @@ export async function mountStudio(root: HTMLElement) {
       const group = new THREE.Group();
       group.name = prop.id;
       group.userData.propId = prop.id;
+      group.userData.lodDistance = prop.lodDistance || 0;
       group.position.set(...prop.transform.position);
       group.rotation.set(...prop.transform.rotation);
       group.scale.set(...prop.transform.scale);
+      const proxy = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshBasicMaterial({ color: prop.color || '#888888', wireframe: true, transparent: true, opacity: 0.35 })
+      );
+      proxy.name = '__lodProxy';
+      proxy.visible = false;
+      proxy.userData.isLodProxy = true;
+      group.add(proxy);
       // async load; attach when ready (supports asset: refs)
       void resolveAssetUrl(prop.modelData).then((url) => {
       gltfLoader.load(url || prop.modelData!, (gltf) => {
-        // clear previous children
-        while (group.children.length) group.remove(group.children[0]);
+        // clear previous children except proxy
+        for (let i = group.children.length - 1; i >= 0; i--) {
+          const child = group.children[i];
+          if ((child as any).userData?.isLodProxy) continue;
+          group.remove(child);
+        }
         const model = gltf.scene;
+        model.name = '__lodDetail';
         model.traverse((obj: any) => { if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; } });
         group.add(model);
+        // fit proxy to bounds
+        const box = new THREE.Box3().setFromObject(model);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        if (!box.isEmpty()) {
+          box.getSize(size);
+          box.getCenter(center);
+          proxy.position.copy(center);
+          proxy.scale.set(Math.max(0.001, size.x), Math.max(0.001, size.y), Math.max(0.001, size.z));
+        }
         const old = modelMixers.get(prop.id);
         if (old) { old.stopAllAction(); modelMixers.delete(prop.id); }
         if (gltf.animations?.length) {
@@ -352,6 +376,7 @@ export async function mountStudio(root: HTMLElement) {
       if ((obj as any).material?.color) (obj as any).material.color.set(p.color);
       obj.name = p.id;
       obj.userData.propId = p.id;
+      obj.userData.lodDistance = (p as any).lodDistance || 0;
     }
   }
 
@@ -1313,6 +1338,27 @@ export async function mountStudio(root: HTMLElement) {
     water.sync(getState().water);
   }
 
+  function syncPropLods() {
+    const camPos = ctx.camera.position;
+    for (const obj of propObjects.values()) {
+      const lodDistance = Number((obj as any).userData?.lodDistance || 0);
+      const proxy = obj.children.find((c: any) => c.userData?.isLodProxy) as THREE.Object3D | undefined;
+      if (!proxy) continue;
+      const detail = obj.children.filter((c: any) => !c.userData?.isLodProxy);
+      if (!(lodDistance > 0)) {
+        proxy.visible = false;
+        detail.forEach((c) => { c.visible = true; });
+        continue;
+      }
+      const worldPos = new THREE.Vector3();
+      obj.getWorldPosition(worldPos);
+      const dist = camPos.distanceTo(worldPos);
+      const useProxy = dist > lodDistance;
+      proxy.visible = useProxy;
+      detail.forEach((c) => { c.visible = !useProxy; });
+    }
+  }
+
   function syncSkinnedFigure() {
     const s = getState();
     const useFigureSkin = !!s.skin.enabled && activeSkinSource === 'figure';
@@ -1414,6 +1460,7 @@ export async function mountStudio(root: HTMLElement) {
     syncFigureTerrainPlacement();
     syncFoliage();
     syncWater();
+    syncPropLods();
     // collab presence/selection broadcast (throttled by change)
     const s = getState();
     const selKey = `${s.selectedJoint || ''}|${s.selectedPropId || ''}|${s.currentTime.toFixed(2)}`;
@@ -1568,6 +1615,8 @@ export async function mountStudio(root: HTMLElement) {
     applyPropPoses(propObjects, getState().currentTime);
     modelMixers.forEach((mixer) => mixer.update(dt));
     applyCameraFromState(false);
+    updateFoliageBillboards(foliageGroup, ctx.camera.position);
+    syncPropLods();
     syncAudio(s);
     syncSelectionRing();
     syncSkinnedFigure();
@@ -2013,6 +2062,7 @@ export async function mountStudio(root: HTMLElement) {
   syncTerrain();
   syncFoliage();
   syncWater();
+  syncPropLods();
   syncPanels();
   updateTimeline();
   updateInspector();

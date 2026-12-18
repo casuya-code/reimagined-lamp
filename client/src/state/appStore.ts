@@ -1061,7 +1061,7 @@ export function setTerrain(patch: Partial<AppState['terrain']>) { setState({ ter
 export function setTerrainData(terrain: AppState['terrain']) { setState({ terrain, dirty: true }); }
 export function setFoliage(foliage: AppState['foliage']) { setState({ foliage, dirty: true }); }
 export function setWater(patch: Partial<AppState['water']>) { setState({ water: { ...state.water, ...patch }, dirty: true }); }
-export function addFoliageSystem(kind: 'grass'|'tree'|'rock') {
+export function addFoliageSystem(kind: 'grass'|'tree'|'rock', billboard = false) {
   pushHistory();
   const id = crypto.randomUUID();
   const preset = kind === 'grass'
@@ -1069,7 +1069,7 @@ export function addFoliageSystem(kind: 'grass'|'tree'|'rock') {
     : kind === 'tree'
     ? { count: 40, radius: 9, scaleMin: 0.7, scaleMax: 1.4 }
     : { count: 80, radius: 8, scaleMin: 0.4, scaleMax: 1.1 };
-  setState({ foliage: [...state.foliage, { id, kind, seed: Math.floor(Math.random()*100000), ...preset }], dirty: true });
+  setState({ foliage: [...state.foliage, { id, kind, seed: Math.floor(Math.random()*100000), billboard: billboard && kind !== 'rock', ...preset }], dirty: true });
 }
 export function removeFoliageSystem(id: string) { pushHistory(); setState({ foliage: state.foliage.filter(f => f.id !== id), dirty: true }); }
 
