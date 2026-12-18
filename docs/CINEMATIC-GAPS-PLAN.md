@@ -6,7 +6,7 @@ This plan lists what is missing for rich, story-driven scenes and cinematic clip
 
 ## Current baseline (already in code)
 - **Rig/animation:** rigid pivot humanoid (`client/src/scene3d/figureBuilder.ts`), keyframe timeline with sampling, easing (`linear/easeIn/easeOut/easeInOut/step/bezier`) and quaternion slerp (`client/src/state/appStore.ts`), graph curve viewer (`client/src/components/graphPanel.ts`), simple IK approximation for hand/foot chains.
-- **Skinning prototype:** built-in skinned mesh + skeleton helper, weight paint/auto-weights/normalize, bind imported skinned GLB, weight extraction, basic bone-map retarget pose (`client/src/scene3d/skinnedFigure.ts`, studio skin handlers).
+- **Skinning prototype:** built-in skinned mesh + skeleton helper, weight paint/auto-weights/normalize, bind imported skinned GLB, weight extraction, basic bone-map retarget pose, morph-target channels with facial presets/keying (`client/src/scene3d/skinnedFigure.ts`, studio skin/morph handlers).
 - **Scene/look:** OrbitControls camera, basic lights (ambient/key/fill/rim), shadow toggle, grid/platform props, PBR-ish material fields + texture maps/UV transform (`lightingRig.ts`, `environment.ts`, `materials.ts`).
 - **Assets:** GLB import as prop (data URL) with clip playback via `AnimationMixer`; GLB scene export (`GLTFLoader`/`GLTFExporter` usage in studio/exporters).
 - **Motion systems:** NLA tracks/clips/strips (blend/speed/repeat/mute/solo, bake), simple prop physics (gravity/collision/constraints, bake), paint/stickers on figure parts.
@@ -23,8 +23,9 @@ Implemented in the web studio so far:
 - Low/Medium/High presets (pixel ratio/shadow/post/foliage gating) plus adaptive FPS guard that lowers render scale and disables heavy FX when needed.
 - Shadow map size/bias controls, fog mode/density controls, render-aspect and title/action safe-frame guides, and expanded Scene panel controls for all new systems.
 - Story panel: scene notes, per-shot notes, beat markers, subtitle/caption cues with on-preview cue display; story data persists in project JSON/drafts.
+- Morph panel: imported GLB morph target list, sliders/number fields, facial presets, auto-key/keyed expression channels; morph data persists in project JSON/drafts.
 
-Still intentionally external or future work: full IK/FK + constraints, morph/facial controls, water reflections/refraction, true LOD/billboards, IndexedDB blob asset store, worker decoding, and frame-accurate MP4 mux.
+Still intentionally external or future work: full IK/FK + constraints, authored facial rig/viseme libraries, water reflections/refraction, true LOD/billboards, IndexedDB blob asset store, worker decoding, and frame-accurate MP4 mux.
 
 ## 1) Missing for rich, story-driven scenes
 
@@ -33,8 +34,8 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 - [ ] Import rigged GLB characters with skeleton/bone picker, bind pose, and clip playback.
 - [ ] Real **IK/FK** system: IK solver (CCD/FABRIK), pole vectors, IK/FK blend, foot/hand locks, floor/contact constraints.
 - [ ] Constraint system: parent/aim/look-at/limit/maintain-offset constraints.
-- [ ] **Morph targets / blendshapes**: facial expressions, visemes, corrective shapes, per-channel keyframes.
-- [ ] Facial controls: jaw/eyes/lids/brows/mouth presets and lip-sync markers.
+- [x] **Morph targets / blendshapes**: imported GLB channels, facial presets, per-channel keyframes (visemes/correctives still future).
+- [x] Facial controls: jaw/eyes/lids/brows/mouth preset buttons (fuzzy name match; lip-sync markers still future).
 - [ ] Retargeting workflow: bone map UI, axis/scale conversion, bind-pose calibration, animation clip retarget/bake.
 - [ ] Deformation quality: skinning fixes (weight normalization tools, mirror, smoothing), optional dual-quat skinning evaluation.
 - [ ] Secondary motion: spring bones (hair/accessories), simple cloth proxy (or baked import).
@@ -101,7 +102,7 @@ Still intentionally external or future work: full IK/FK + constraints, morph/fac
 
 ### Phase 3 — Character/story production bridge
 - [ ] Skinned GLB character workflow as first-class (bind/retarget/import clips/morph channels).
-- [ ] Facial/morph animation UI.
+- [x] Facial/morph animation UI (channels, presets, keying).
 - [ ] Shot sequencer (multi-shot in project) + batch export.
 - [ ] Optional server/desktop helper for MP4/audio mux and heavy renders.
 

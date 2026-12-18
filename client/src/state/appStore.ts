@@ -1,5 +1,5 @@
-import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue } from '../types/studio.types';
-import { defaultGrade, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
+import type { AppState, Keyframe, SceneData, SceneSettings, ToolMode, SceneProp, PropTransform, NlaTrack, NlaClip, NlaStrip, PluginManifest, CollabUser, CameraKeyframe, StoryMarker, SubtitleCue, MorphState } from '../types/studio.types';
+import { defaultGrade, defaultMorph, defaultSettings, defaultNla, defaultPhysics, defaultSkin, defaultCollab, defaultTerrain, defaultStory } from '../types/studio.types';
 import * as THREE from 'three';
 
 type Listener = (state: Readonly<AppState>) => void;
@@ -52,6 +52,7 @@ function defaultState(): AppState {
     shots: [],
     activeShotId: null,
     story: defaultStory(),
+    morph: defaultMorph(),
     audio: null,
     terrain: defaultTerrain(),
     foliage: [],
@@ -100,6 +101,7 @@ function snapshotState() {
     shots: s.shots,
     activeShotId: s.activeShotId,
     story: s.story,
+    morph: s.morph,
     audio: s.audio,
     terrain: s.terrain,
     foliage: s.foliage,
@@ -349,14 +351,70 @@ export function samplePropsAt(time: number): Record<string, PropTransform> {
   return out;
 }
 
+export function sampleMorphAt(time: number): Record<string, number> {
+  const out: Record<string, number> = { ...state.morph.channels };
+  const frames = state.keyframes.filter((k) => k.morph && Object.keys(k.morph).length > 0);
+  if (!frames.length) return out;
+  const apply = (morph: Record<string, number>) => {
+    Object.entries(morph).forEach(([name, value]) => { out[name] = clamp(Number(value) || 0, 0, 1); });
+  };
+  if (frames.length === 1 || time <= frames[0].time) { apply(frames[0].morph || {}); return out; }
+  if (time >= frames[frames.length - 1].time) { apply(frames[frames.length - 1].morph || {}); return out; }
+  let a = frames[0], b = frames[frames.length - 1];
+  for (let i = 0; i < frames.length - 1; i++) { if (time >= frames[i].time && time <= frames[i + 1].time) { a = frames[i]; b = frames[i + 1]; break; } }
+  const span = b.time - a.time;
+  const mode = (b.easing || a.easing || state.settings.interpolation) as any;
+  const t = applyEasing(span <= 0 ? 0 : (time - a.time) / span, mode, b.bezier || a.bezier);
+  const names = new Set([...Object.keys(a.morph || {}), ...Object.keys(b.morph || {})]);
+  names.forEach((name) => {
+    const from = (a.morph || {})[name] ?? out[name] ?? 0;
+    const to = (b.morph || {})[name] ?? from;
+    out[name] = mode === 'step' ? from : lerp(from, to, t);
+  });
+  return out;
+}
+
 function ensureKeyframeAt(time: number, next: Keyframe[]) {
   let keyframe = next.find((k) => Math.abs(k.time - time) < 0.001);
   if (!keyframe) {
-    keyframe = { id: crypto.randomUUID(), time, joints: { ...samplePoseAt(time) }, props: samplePropsAt(time) };
+    keyframe = { id: crypto.randomUUID(), time, joints: { ...samplePoseAt(time) }, props: samplePropsAt(time), morph: { ...sampleMorphAt(time) } };
     next.push(keyframe);
   }
   if (!keyframe.props) keyframe.props = samplePropsAt(time);
+  if (!keyframe.morph) keyframe.morph = { ...sampleMorphAt(time) };
   return keyframe;
+}
+
+export function setMorphEnabled(enabled: boolean) {
+  setState({ morph: { ...state.morph, enabled }, dirty: true });
+}
+export function setMorphChannel(name: string, value: number, autoKey = false) {
+  const v = clamp(Number(value) || 0, 0, 1);
+  setState({ morph: { ...state.morph, enabled: true, channels: { ...state.morph.channels, [name]: v } }, dirty: true });
+  if (!autoKey) return;
+  pushHistory();
+  const time = clampTime(state.currentTime);
+  const next = state.keyframes.map((k) => ({ ...k, joints: cloneJoints(k.joints), props: cloneProps(k.props), morph: k.morph ? { ...k.morph } : undefined }));
+  const keyframe = ensureKeyframeAt(time, next);
+  keyframe.morph = { ...(keyframe.morph || {}), [name]: v };
+  next.sort((a, b) => a.time - b.time);
+  setState({ keyframes: next, dirty: true });
+}
+export function applyMorphValues(values: Record<string, number>, autoKey = false) {
+  const channels = { ...state.morph.channels };
+  Object.entries(values).forEach(([name, value]) => { channels[name] = clamp(Number(value) || 0, 0, 1); });
+  setState({ morph: { ...state.morph, enabled: true, channels }, dirty: true });
+  if (!autoKey) return;
+  pushHistory();
+  const time = clampTime(state.currentTime);
+  const next = state.keyframes.map((k) => ({ ...k, joints: cloneJoints(k.joints), props: cloneProps(k.props), morph: k.morph ? { ...k.morph } : undefined }));
+  const keyframe = ensureKeyframeAt(time, next);
+  keyframe.morph = { ...(keyframe.morph || {}), ...channels };
+  next.sort((a, b) => a.time - b.time);
+  setState({ keyframes: next, dirty: true });
+}
+export function clearMorphChannels() {
+  setState({ morph: { ...state.morph, channels: {} }, dirty: true });
 }
 
 export function clampJointValue(joint: string, axis: 'x' | 'y' | 'z', value: number) {
@@ -827,6 +885,7 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
     cameraKeyframes: state.cameraKeyframes,
     shots: state.shots,
     story: state.story,
+    morph: state.morph,
     audio: state.audio,
     terrain: state.terrain,
     foliage: state.foliage,
@@ -844,7 +903,7 @@ export function toSceneData(camera?: { position: [number, number, number]; targe
 
 export function loadSceneData(data: SceneData, projectId: string | null = null, title?: string, serverUpdatedAt: string | null = null) {
   const keyframes = Array.isArray(data.keyframes)
-    ? data.keyframes.map((k) => ({ ...k, joints: cloneJoints(k.joints || {}), props: cloneProps(k.props || {}) })).sort((a, b) => a.time - b.time)
+    ? data.keyframes.map((k) => ({ ...k, joints: cloneJoints(k.joints || {}), props: cloneProps(k.props || {}), morph: k.morph ? { ...k.morph } : undefined })).sort((a, b) => a.time - b.time)
     : [];
   suspendHistory = true;
   Object.assign(state, defaultState(), {
@@ -893,6 +952,10 @@ export function loadSceneData(data: SceneData, projectId: string | null = null, 
       markers: Array.isArray((data as any).story.markers) ? (data as any).story.markers : [],
       cues: Array.isArray((data as any).story.cues) ? (data as any).story.cues : [],
     } : defaultStory(),
+    morph: (data as any).morph ? {
+      enabled: (data as any).morph.enabled !== false,
+      channels: (data as any).morph.channels && typeof (data as any).morph.channels === 'object' ? { ...(data as any).morph.channels } : {},
+    } : defaultMorph(),
     audio: (data as any).audio || null,
     terrain: (data as any).terrain ? { ...defaultTerrain(), ...(data as any).terrain } : defaultTerrain(),
     foliage: Array.isArray((data as any).foliage) ? (data as any).foliage : [],

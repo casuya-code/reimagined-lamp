@@ -14,8 +14,18 @@ export interface Keyframe {
   time: number;
   joints: Record<string, JointRotation>;
   props?: Record<string, PropTransform>;
+  morph?: Record<string, number>; // morph target influences by target name
   easing?: 'linear' | 'easeInOut' | 'easeIn' | 'easeOut' | 'step' | 'bezier';
   bezier?: [number, number, number, number]; // cubic-bezier(x1,y1,x2,y2)
+}
+
+export interface MorphState {
+  enabled: boolean;
+  channels: Record<string, number>; // base influences, keyframes override when present
+}
+
+export function defaultMorph(): MorphState {
+  return { enabled: true, channels: {} };
 }
 
 // ---- NLA (Non-Linear Animation) ----
@@ -366,6 +376,7 @@ export interface SceneData {
   cameraKeyframes?: CameraKeyframe[];
   shots?: CameraShot[];
   story?: StoryData;
+  morph?: MorphState;
   audio?: AudioTrack | null;
   terrain?: TerrainSettings;
   foliage?: FoliageSystem[];
@@ -426,6 +437,7 @@ export interface AppState {
   shots: CameraShot[];
   activeShotId: string | null;
   story: StoryData;
+  morph: MorphState;
   audio: AudioTrack | null;
   terrain: TerrainSettings;
   foliage: FoliageSystem[];

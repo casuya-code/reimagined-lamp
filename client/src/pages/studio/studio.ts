@@ -36,6 +36,7 @@ import { mountWeightPaintPanel } from '../../components/weightPaintPanel';
 import { mountMaterialPanel } from '../../components/materialPanel';
 import { mountCameraTimelinePanel } from '../../components/cameraTimelinePanel';
 import { mountStoryCue, mountStoryPanel } from '../../components/storyPanel';
+import { mountMorphPanel } from '../../components/morphPanel';
 import { requireSessionOrRedirect } from '../../utils/authGuard';
 import { logout } from '../../api/authApi';
 import { downloadJson, readJsonFile } from '../../utils/download';
@@ -51,6 +52,7 @@ import {
   redo,
   resetStudio,
   samplePoseAt,
+  sampleMorphAt,
   sampleCameraAt,
   saveDraft,
   setSelectedProp,
@@ -661,6 +663,7 @@ export async function mountStudio(root: HTMLElement) {
         <button class="ghost small" data-action="toggle-mat" title="PBR material">Mat</button>
         <button class="ghost small" data-action="toggle-cam" title="Camera/shots timeline">CamTL</button>
         <button class="ghost small" data-action="toggle-story" title="Story notes, markers and subtitles">Story</button>
+        <button class="ghost small" data-action="toggle-morph" title="Morph targets and facial presets">Morph</button>
       </div>
       <div class="toolbar-group">
         <button class="ghost small" data-action="cam-key" title="Add camera keyframe at current time">CamK</button>
@@ -692,6 +695,7 @@ export async function mountStudio(root: HTMLElement) {
         <li><b>Mat</b>: PBR maps, UV transform, presets.</li>
         <li><b>CamTL</b>: camera keys, shots, roll/shake.</li>
         <li><b>Story</b>: scene/shot notes, beat markers, subtitle cues.</li>
+        <li><b>Morph</b>: morph channels, facial presets, keyed expressions.</li>
         <li><b>Scene</b>: render aspect, safe frames, color grade/LUT/vignette.</li>
         <li><b>Plug/Collab</b>: plugins and live scene sync.</li>
         <li><b>Shortcuts</b>: Ctrl+Z/Y undo/redo, Space play (timeline).</li>
@@ -794,6 +798,36 @@ export async function mountStudio(root: HTMLElement) {
   let skinWeightsApplied = false;
   let activeSkinMesh: THREE.SkinnedMesh = skinned.mesh;
   let activeSkinSource: 'figure' | 'model' = 'figure';
+
+  function collectMorphMeshes(): THREE.Mesh[] {
+    const meshes: THREE.Mesh[] = [];
+    if ((activeSkinMesh as any)?.morphTargetDictionary) meshes.push(activeSkinMesh);
+    const selectedId = getState().selectedPropId;
+    propObjects.forEach((obj, id) => {
+      if (selectedId && id !== selectedId) return;
+      obj.traverse((node: any) => { if (node.isMesh && node.morphTargetDictionary) meshes.push(node as THREE.Mesh); });
+    });
+    return meshes;
+  }
+  function listMorphTargets(): string[] {
+    const names = new Set<string>();
+    collectMorphMeshes().forEach((mesh) => Object.keys((mesh as any).morphTargetDictionary || {}).forEach((name) => names.add(name)));
+    return [...names];
+  }
+  function syncMorphTargets() {
+    const s = getState();
+    const values = sampleMorphAt(s.currentTime);
+    collectMorphMeshes().forEach((mesh) => {
+      const dict = (mesh as any).morphTargetDictionary as Record<string, number> | undefined;
+      const influences = (mesh as any).morphTargetInfluences as number[] | undefined;
+      if (!dict || !influences) return;
+      Object.entries(dict).forEach(([name, index]) => {
+        if (!s.morph.enabled) influences[index] = 0;
+        else if (name in values) influences[index] = values[name];
+      });
+    });
+  }
+  const morphPanel = mountMorphPanel(overlay, listMorphTargets);
   makePanelDraggable(paintPanel, paintPanel.querySelector<HTMLElement>('[data-handle]')!);
 
   const timelinePanel = overlay.querySelector<HTMLElement>('.timeline');
@@ -1332,6 +1366,8 @@ export async function mountStudio(root: HTMLElement) {
     materialPanel.render();
     cameraTimelinePanel.render();
     storyPanel.render();
+    morphPanel.render();
+    syncMorphTargets();
     updateStoryCue(getState().currentTime);
     syncGuides();
     syncPanels();
@@ -1451,6 +1487,7 @@ export async function mountStudio(root: HTMLElement) {
     syncAudio(s);
     syncSelectionRing();
     syncSkinnedFigure();
+    syncMorphTargets();
     syncFigureTerrainPlacement();
   }, renderFrame);
 
@@ -1557,6 +1594,10 @@ export async function mountStudio(root: HTMLElement) {
   topbar.querySelector('[data-action="toggle-story"]')?.addEventListener('click', () => {
     storyPanel.panel.style.display = storyPanel.panel.style.display === 'none' ? '' : 'none';
   });
+  topbar.querySelector('[data-action="toggle-morph"]')?.addEventListener('click', () => {
+    morphPanel.panel.style.display = morphPanel.panel.style.display === 'none' ? '' : 'none';
+    morphPanel.render();
+  });
   topbar.querySelector('[data-action="cam-key"]')?.addEventListener('click', () => {
     upsertCameraKeyframe(getState().currentTime, { ...getCameraSnapshot(), fov: ctx.camera.fov });
     toast('Camera keyframe added');
@@ -1596,6 +1637,7 @@ export async function mountStudio(root: HTMLElement) {
       applyPose(figure, getState().currentTime);
       applyPropPoses(propObjects, getState().currentTime);
       applyCameraFromState(true);
+      syncMorphTargets();
       syncSkinnedFigure();
       syncSelectionRing();
       renderFrame();
@@ -1757,6 +1799,7 @@ export async function mountStudio(root: HTMLElement) {
     const foundMesh = found as THREE.SkinnedMesh;
     activeSkinMesh = foundMesh;
     activeSkinSource = 'model';
+    window.dispatchEvent(new CustomEvent('studio:morph-targets'));
     // populate bone names as info
     const bones = (foundMesh.skeleton?.bones || []).map((b: any) => b.name).filter(Boolean);
     if (bones.length) {
@@ -1772,6 +1815,7 @@ export async function mountStudio(root: HTMLElement) {
   const onBindFigure = (() => {
     activeSkinMesh = skinned.mesh;
     activeSkinSource = 'figure';
+    window.dispatchEvent(new CustomEvent('studio:morph-targets'));
     const bones = skinned.mesh.skeleton?.bones?.map((b: any) => b.name) || [];
     if (bones.length) window.dispatchEvent(new CustomEvent('studio:skin-bones', { detail: { bones } }));
     setSkinSettings({ enabled: true, selectedBone: getState().skin.selectedBone || bones[0] || 'hips' });
@@ -1892,6 +1936,8 @@ export async function mountStudio(root: HTMLElement) {
   materialPanel.render();
   cameraTimelinePanel.render();
   storyPanel.render();
+  morphPanel.render();
+  syncMorphTargets();
   updateStoryCue(getState().currentTime);
   syncGuides();
   syncSelectionRing();
@@ -1930,6 +1976,7 @@ export async function mountStudio(root: HTMLElement) {
     (updateTimeline as any).dispose?.();
     stopLoop();
     unsubscribe();
+    morphPanel.dispose();
     modelMixers.forEach((m) => m.stopAllAction());
     modelMixers.clear();
     audioEl.pause();
