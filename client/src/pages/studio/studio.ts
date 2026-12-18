@@ -1115,7 +1115,8 @@ export async function mountStudio(root: HTMLElement) {
     const s = getState().settings;
     const ratio = ASPECT_RATIOS[s.renderAspect || 'free'] ?? null;
     const safeOn = !!s.safeFramesEnabled;
-    if (ratio == null && !safeOn) { guides.style.display = 'none'; return; }
+    // Only show viewport frame overlay when explicitly enabled; renderAspect still applies to exports.
+    if (!safeOn) { guides.style.display = 'none'; return; }
     guides.style.display = '';
     const vw = container.clientWidth || window.innerWidth;
     const vh = container.clientHeight || window.innerHeight;
@@ -1130,7 +1131,7 @@ export async function mountStudio(root: HTMLElement) {
     const action = inner(0.8);
     placeGuide(safeTitle, title.x, title.y, title.w, title.h, safeOn);
     placeGuide(safeAction, action.x, action.y, action.w, action.h, safeOn);
-    guideLabel.textContent = `${ratio == null ? 'Viewport' : s.renderAspect}${safeOn ? ' · 90% title / 80% action' : ''}`;
+    guideLabel.textContent = `${ratio == null ? 'Viewport' : s.renderAspect} - 90% title / 80% action`;
     guideLabel.style.top = `${Math.max(4, y + 6)}px`;
   }
   syncGuides();
